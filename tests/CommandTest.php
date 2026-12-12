@@ -97,8 +97,17 @@ class CommandTest extends TestCase {
 		);
 
 		$command = $this->getMockBuilder( Command::class )
-			->onlyMethods( [ 'from_config' ] )
+			->onlyMethods( [ 'load_config', 'from_config' ] )
 			->getMock();
+
+		$command->expects( $this->once() )
+			->method( 'load_config' )
+			->willReturnCallback(
+				function () use ( &$calls ) {
+					$calls[] = 'load';
+					return (object) [];
+				}
+			);
 
 		$command->expects( $this->once() )
 			->method( 'from_config' )
@@ -110,7 +119,6 @@ class CommandTest extends TestCase {
 
 		$command->comments( [], [ 'config' => 'wp-scrubber.json' ] );
 
-		$this->assertSame( 'config', end( $calls ) );
-		$this->assertSame( 'comments', reset( $calls ) );
+		$this->assertSame( [ 'load', 'comments', 'config' ], array_values( array_unique( $calls ) ) );
 	}
 }
