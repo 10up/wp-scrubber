@@ -93,7 +93,7 @@ It is encouraged that `WP_ENVIRONMENT_TYPE` be updated to `local` and `staging`,
 
 In addition to CLI arguments, three filters are available to developers
 
-1. `wp_scrubber_allowed_email_domains` - Allows for ignoring users based on their email domain. By default, `10up.com` and `get10up.com` are ignored.
+1. `wp_scrubber_allowed_email_domains` - Allows for ignoring users based on their email domain. By default, `10up.com`, `get10up.com`, and `fueled.com` are ignored.
 2. `wp_scrubber_allowed_emails` - Allows for ignoring specific users based on their full email address. Helpful if you want to save certain users from an organization, but not all of them.
 3. `wp_scrubber_should_scrub_user` - If you conditions are more complex, you can use this filter to check each user individually.
 
