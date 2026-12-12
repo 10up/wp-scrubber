@@ -201,9 +201,9 @@ class JSONScrubber {
 		}
 
 		$serialized = is_serialized( $value );
-		$data       = $serialized ? unserialize( $value, [ 'allowed_classes' => false ] ) : json_decode( $value, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+		$data       = $serialized ? unserialize( $value, [ 'allowed_classes' => false ] ) : json_decode( $value ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
 
-		if ( ! is_array( $data ) ) {
+		if ( ! is_array( $data ) && ! $data instanceof \stdClass ) {
 			return;
 		}
 
@@ -219,18 +219,23 @@ class JSONScrubber {
 	/**
 	 * Set matching keys to an empty string at any depth.
 	 *
-	 * @param array $data   Decoded value.
-	 * @param array $fields Keys to clear.
+	 * @param array|\stdClass $data   Decoded value.
+	 * @param array           $fields Keys to clear.
 	 *
-	 * @return array
+	 * @return array|\stdClass
 	 */
-	protected function clear_fields( array $data, array $fields ) {
+	protected function clear_fields( $data, array $fields ) {
 		foreach ( $data as $key => $value ) {
 			if ( in_array( (string) $key, $fields, true ) ) {
-				$data[ $key ] = '';
+				$value = '';
+			} elseif ( is_array( $value ) || $value instanceof \stdClass ) {
+				$value = $this->clear_fields( $value, $fields );
+			}
 
-			} elseif ( is_array( $value ) ) {
-				$data[ $key ] = $this->clear_fields( $value, $fields );
+			if ( is_array( $data ) ) {
+				$data[ $key ] = $value;
+			} else {
+				$data->$key = $value;
 			}
 		}
 

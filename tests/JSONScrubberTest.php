@@ -333,6 +333,18 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that empty JSON objects stay objects.
+	 */
+	public function test_scrub_options_fields_json_keeps_objects() {
+		$this->assert_option_fields_update(
+			'{"empty":{},"list":[],"secret":"abc"}',
+			'{"empty":{},"list":[],"secret":""}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
 	 * Test that an option value that is not an array is left alone.
 	 */
 	public function test_scrub_options_fields_scalar_value() {
