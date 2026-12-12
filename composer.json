@@ -17,12 +17,15 @@
     "10up/phpcs-composer": "^3.0.0",
     "10up/wp_mock": "^1.0",
     "phpunit/phpunit": "^9.6",
-    "wp-cli/wp-cli": "^2.11"
+    "wp-cli/wp-cli": "^2.11",
+    "phpstan/phpstan": "2.4.0",
+    "php-stubs/wordpress-stubs": "^6.9"
   },
   "scripts": {
     "lint": "phpcs -s .",
     "lint-fix": "phpcbf .",
-	  "phpunit": "phpunit"
+    "static": "phpstan analyse --memory-limit=1G",
+    "phpunit": "phpunit"
   },
   "autoload": {
     "psr-4": {

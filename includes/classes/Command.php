@@ -50,13 +50,15 @@ class Command extends WP_CLI_Command {
 		$ignore_config = ! empty( $assoc_args['ignore-config'] );
 
 		if ( $use_config ) {
-			return $this->from_config( $args, $assoc_args );
+			$this->from_config( $args, $assoc_args );
+			return;
 		}
 
 		$config_path = trailingslashit( WP_CONTENT_DIR ) . 'wp-scrubber.json';
 
 		if ( file_exists( $config_path ) && ! $ignore_config ) {
-			return $this->from_config( $args, $assoc_args );
+			$this->from_config( $args, $assoc_args );
+			return;
 		}
 
 		$allowed_domains = [
