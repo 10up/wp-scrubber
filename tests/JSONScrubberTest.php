@@ -131,6 +131,65 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test case for deleting every post of a post type.
+	 *
+	 * @dataProvider show_errors_provider
+	 *
+	 * @param bool $show_errors Whether database errors stop the run.
+	 */
+	public function test_scrub_post_types_delete_action( $show_errors ) {
+		global $wpdb;
+
+		$_config  = [
+			'post_types' => [
+				[
+					'name'   => 'test_cpt',
+					'action' => 'delete',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
+		$scrubber = new JSONScrubber( $config, $show_errors );
+
+		$wpdb        = Mockery::mock( 'WPDB' );
+		$wpdb->posts = 'wp_posts';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->andReturns( 'SELECT ID FROM wp_posts WHERE post_type = \'test_cpt\'' );
+
+		$wpdb->shouldReceive( 'get_col' )
+			->once()
+			->andReturns( [ 123, 124 ] );
+
+		$this->assert_progress( 2 );
+
+		WP_Mock::userFunction( 'wp_delete_post' )
+			->with( 123, true )
+			->once()
+			->andReturn( true );
+
+		WP_Mock::userFunction( 'wp_delete_post' )
+			->with( 124, true )
+			->once()
+			->andReturn( true );
+
+		$result = $scrubber->scrub_post_types();
+
+		$this->assertNull( $result );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Data provider for the `show_errors` setting.
+	 *
+	 * @return array
+	 */
+	public function show_errors_provider() {
+		return [ [ true ], [ false ] ];
+	}
+
+	/**
 	 * Test case for the `scrub_taxonomies` method.
 	 * Tests results for main taxonomy scrubbing method.
 	 *

@@ -74,6 +74,24 @@ class JSONScrubber {
 
 		foreach ( $this->config->post_types as $post_type ) {
 			$post_ids = Helpers\get_all_post_ids_of_post_type( $post_type->name );
+
+			if ( isset( $post_type->action ) && 'delete' === $post_type->action ) {
+				$progress = \WP_CLI\Utils\make_progress_bar( "Deleting {$post_type->name} posts", count( $post_ids ) );
+
+				foreach ( $post_ids as $post_id ) {
+					$deleted = wp_delete_post( $post_id, true );
+
+					if ( $this->show_errors && ! $deleted ) {
+						WP_CLI::error( "Unable to delete post ID: {$post_id}" );
+					}
+
+					$progress->tick();
+				}
+
+				$progress->finish();
+				continue;
+			}
+
 			$progress = \WP_CLI\Utils\make_progress_bar( "Scrubbing {$post_type->name} posts", count( $post_ids ) );
 
 			foreach ( $post_ids as $post_id ) {

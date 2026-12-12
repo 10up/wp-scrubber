@@ -92,6 +92,10 @@ class JSONValidation {
 					$this->errors[] = 'Invalid post_type configuration - Missing post type name.';
 				}
 
+				if ( isset( $post_type->action ) && 'delete' !== $post_type->action ) {
+					$this->errors[] = 'Invalid post_type configuration - Unknown action.';
+				}
+
 				$this->validate_object_config( $post_type, 'post_type' );
 			}
 		}

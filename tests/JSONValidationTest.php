@@ -289,6 +289,46 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
+	 * Test case for validating post types configuration with the delete action.
+	 */
+	public function test_validate_post_types_config_delete_action() {
+		$_config = [
+			'post_types' => [
+				[
+					'name'   => 'test_cpt',
+					'action' => 'delete',
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+
+		$this->assertCount( 0, $validator->get_errors() );
+	}
+
+	/**
+	 * Test case for validating post types configuration with an unknown action.
+	 */
+	public function test_validate_post_types_config_unknown_action_error() {
+		$_config = [
+			'post_types' => [
+				[
+					'name'   => 'post',
+					'action' => 'remove',
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+		$errors    = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid post_type configuration - Unknown action.', $errors[0] );
+	}
+
+	/**
 	 * Test case for validating post types configuration with object error.
 	 */
 	public function test_validate_post_types_config_name_error() {
