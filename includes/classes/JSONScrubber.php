@@ -144,22 +144,92 @@ class JSONScrubber {
 		$progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing options', count( $this->config->options ) );
 
 		foreach ( $this->config->options as $option ) {
+			foreach ( $this->get_option_names( $option->name ) as $option_name ) {
+				if ( ! empty( $option->fields ) ) {
+					$this->clear_option_fields( $option_name, $option->fields );
 
-			if ( 'remove' === $option->action ) {
-				$wpdb->delete( $wpdb->options, [ 'option_name' => $option->name ] );
+				} elseif ( 'remove' === $option->action ) {
+					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
 
-			} else {
-				$wpdb->update(
-					$wpdb->options,
-					[ 'option_value' => $this->get_field_data_by_action( $option ) ],
-					[ 'option_name' => $option->name ]
-				);
+				} else {
+					$wpdb->update(
+						$wpdb->options,
+						[ 'option_value' => $this->get_field_data_by_action( $option ) ],
+						[ 'option_name' => $option_name ]
+					);
+				}
 			}
 
 			$progress->tick();
 		}
 
 		$progress->finish();
+	}
+
+	/**
+	 * Get the option names that match a rule name.
+	 *
+	 * A name that contains `%` is a LIKE pattern. Any other name matches itself.
+	 *
+	 * @param string $name Option name or pattern.
+	 *
+	 * @return array Option names.
+	 */
+	protected function get_option_names( string $name ) {
+		global $wpdb;
+
+		if ( false === strpos( $name, '%' ) ) {
+			return [ $name ];
+		}
+
+		return $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
+	/**
+	 * Clear fields inside a serialized or JSON option value and keep the rest.
+	 *
+	 * @param string $option_name Option name.
+	 * @param array  $fields      Keys to set to an empty string at any depth.
+	 */
+	protected function clear_option_fields( string $option_name, array $fields ) {
+		global $wpdb;
+
+		$value      = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option_name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$serialized = is_serialized( $value );
+		$data       = $serialized ? unserialize( $value, [ 'allowed_classes' => false ] ) : json_decode( $value, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+
+		if ( ! is_array( $data ) ) {
+			return;
+		}
+
+		$data = $this->clear_fields( $data, $fields );
+
+		$wpdb->update(
+			$wpdb->options,
+			[ 'option_value' => $serialized ? serialize( $data ) : wp_json_encode( $data ) ], // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			[ 'option_name' => $option_name ]
+		);
+	}
+
+	/**
+	 * Set matching keys to an empty string at any depth.
+	 *
+	 * @param array $data   Decoded value.
+	 * @param array $fields Keys to clear.
+	 *
+	 * @return array
+	 */
+	protected function clear_fields( array $data, array $fields ) {
+		foreach ( $data as $key => $value ) {
+			if ( in_array( (string) $key, $fields, true ) ) {
+				$data[ $key ] = '';
+
+			} elseif ( is_array( $value ) ) {
+				$data[ $key ] = $this->clear_fields( $value, $fields );
+			}
+		}
+
+		return $data;
 	}
 
 	/**

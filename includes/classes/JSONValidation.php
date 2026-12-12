@@ -143,6 +143,10 @@ class JSONValidation {
 
 			} else {
 				$this->validate_field_config( $option, 'option' );
+
+				if ( isset( $option->fields ) && ( ! is_array( $option->fields ) || array_filter( $option->fields, 'is_string' ) !== $option->fields ) ) {
+					$this->errors[] = 'Invalid option configuration - Fields must be an array of strings.';
+				}
 			}
 		}
 	}

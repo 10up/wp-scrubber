@@ -408,6 +408,50 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
+	 * Test case for validating an option with a fields array.
+	 */
+	public function test_validate_options_config_fields_no_errors() {
+		$_config = [
+			'options' => [
+				[
+					'name'   => 'test_%',
+					'action' => 'remove',
+					'fields' => [ 'secret', 'token' ],
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+
+		$this->assertEmpty( $validator->get_errors() );
+	}
+
+	/**
+	 * Test case for validating an option with fields that are not an array of strings.
+	 */
+	public function test_validate_options_config_fields_error() {
+		foreach ( [ 'secret', [ 'secret', 1 ] ] as $fields ) {
+			$_config = [
+				'options' => [
+					[
+						'name'   => 'test_option',
+						'action' => 'remove',
+						'fields' => $fields,
+					],
+				],
+			];
+			$config  = json_decode( json_encode( $_config ) );
+
+			$validator = new JSONValidation( $config );
+			$errors    = $validator->get_errors();
+
+			$this->assertCount( 1, $errors );
+			$this->assertEquals( 'Invalid option configuration - Fields must be an array of strings.', $errors[0] );
+		}
+	}
+
+	/**
 	 * Test case for validating options configuration with an array error.
 	 */
 	public function test_validate_options_config_array_error() {

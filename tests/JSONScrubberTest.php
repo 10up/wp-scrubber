@@ -251,6 +251,157 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that an option name with a percent sign matches with LIKE.
+	 */
+	public function test_scrub_options_like_pattern() {
+		global $wpdb;
+
+		$_config  = [
+			'options' => [
+				[
+					'name'   => '%api_key%',
+					'action' => 'remove',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', '%api_key%' )
+			->andReturns( 'prepared' );
+
+		$wpdb->shouldReceive( 'get_col' )
+			->once()
+			->with( 'prepared' )
+			->andReturns( [ 'test_api_key', 'other_api_key_2' ] );
+
+		$wpdb->shouldReceive( 'delete' )
+			->once()
+			->with( 'wp_options', [ 'option_name' => 'test_api_key' ] );
+
+		$wpdb->shouldReceive( 'delete' )
+			->once()
+			->with( 'wp_options', [ 'option_name' => 'other_api_key_2' ] );
+
+		$this->assert_progress();
+
+		$result = $scrubber->scrub_options();
+
+		$this->assertNull( $result );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a field inside a serialized option value is cleared and the rest is kept.
+	 */
+	public function test_scrub_options_fields_serialized() {
+		$this->assert_option_fields_update(
+			serialize( [ 'secret' => 'abc', 'keep' => 'yes' ] ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			serialize( [ 'secret' => '', 'keep' => 'yes' ] ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			[ 'secret' ],
+			true
+		);
+	}
+
+	/**
+	 * Test that a field inside a JSON option value is cleared and the rest is kept.
+	 */
+	public function test_scrub_options_fields_json() {
+		$this->assert_option_fields_update(
+			'{"secret":"abc","keep":"yes"}',
+			'{"secret":"","keep":"yes"}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
+	 * Test that a nested field is cleared at any depth.
+	 */
+	public function test_scrub_options_fields_nested() {
+		$this->assert_option_fields_update(
+			'{"keep":"yes","group":{"deep":{"secret":"abc"},"secret":"def"}}',
+			'{"keep":"yes","group":{"deep":{"secret":""},"secret":""}}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
+	 * Test that an option value that is not an array is left alone.
+	 */
+	public function test_scrub_options_fields_scalar_value() {
+		global $wpdb;
+
+		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'test_option', 'action' => 'remove', 'fields' => [ 'secret' ] ] ] ] ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )->once()->andReturns( 'prepared' );
+		$wpdb->shouldReceive( 'get_var' )->once()->andReturns( 'plain text' );
+		$wpdb->shouldNotReceive( 'update' );
+		$wpdb->shouldNotReceive( 'delete' );
+
+		WP_Mock::userFunction( 'is_serialized' )->once()->andReturn( false );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Helper method that runs an option rule with fields and asserts the saved value.
+	 *
+	 * @param string $stored     Stored option value.
+	 * @param string $expected   Expected saved value.
+	 * @param array  $fields     Fields to clear.
+	 * @param bool   $serialized Whether the stored value is serialized.
+	 */
+	private function assert_option_fields_update( $stored, $expected, $fields, $serialized ): void {
+		global $wpdb;
+
+		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'test_option', 'action' => 'remove', 'fields' => $fields ] ] ] ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->with( 'SELECT option_value FROM wp_options WHERE option_name = %s', 'test_option' )
+			->andReturns( 'prepared' );
+
+		$wpdb->shouldReceive( 'get_var' )
+			->once()
+			->with( 'prepared' )
+			->andReturns( $stored );
+
+		$wpdb->shouldReceive( 'update' )
+			->once()
+			->with( 'wp_options', [ 'option_value' => $expected ], [ 'option_name' => 'test_option' ] );
+
+		$wpdb->shouldNotReceive( 'delete' );
+
+		WP_Mock::userFunction( 'is_serialized' )->once()->andReturn( $serialized );
+		WP_Mock::userFunction( 'wp_json_encode' )->andReturnUsing( 'json_encode' );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
 	 * Test case for the `scrub_custom_tables` method.
 	 * Tests results for main custom table scrubbing method.
 	 *

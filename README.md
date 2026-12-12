@@ -179,8 +179,9 @@ Define WordPress options to scrub.
 }
 ```
 
-- `name`: Option name.
+- `name`: Option name. A name that contains `%` is a SQL LIKE pattern, for example `%api_key%`.
 - `action`, `faker_type`, `value`: As described above.
+- `fields`: Optional array of keys. The scrubber sets these keys to an empty string at any depth inside a serialized or JSON option value. It keeps the rest of the value and the option row, and it ignores the action.
 
 #### User Data
 Define user data fields to scrub.
