@@ -301,8 +301,8 @@ final class JSONScrubberTest extends TestCase {
 	 */
 	public function test_scrub_options_fields_serialized() {
 		$this->assert_option_fields_update(
-			serialize( [ 'secret' => 'abc', 'keep' => 'yes' ] ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
-			serialize( [ 'secret' => '', 'keep' => 'yes' ] ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			'a:2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}',
+			'a:2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}',
 			[ 'secret' ],
 			true
 		);
@@ -338,7 +338,19 @@ final class JSONScrubberTest extends TestCase {
 	public function test_scrub_options_fields_scalar_value() {
 		global $wpdb;
 
-		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'test_option', 'action' => 'remove', 'fields' => [ 'secret' ] ] ] ] ) );
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'remove',
+							'fields' => [ 'secret' ],
+						],
+					],
+				]
+			)
+		);
 		$scrubber = new TestScrubber( $config, false );
 
 		$wpdb          = Mockery::mock( 'WPDB' );
@@ -359,6 +371,42 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that a missing option is left alone.
+	 */
+	public function test_scrub_options_fields_missing_option() {
+		global $wpdb;
+
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'remove',
+							'fields' => [ 'secret' ],
+						],
+					],
+				]
+			)
+		);
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )->once()->andReturns( 'prepared' );
+		$wpdb->shouldReceive( 'get_var' )->once()->andReturns( null );
+		$wpdb->shouldNotReceive( 'update' );
+		$wpdb->shouldNotReceive( 'delete' );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
 	 * Helper method that runs an option rule with fields and asserts the saved value.
 	 *
 	 * @param string $stored     Stored option value.
@@ -369,7 +417,19 @@ final class JSONScrubberTest extends TestCase {
 	private function assert_option_fields_update( $stored, $expected, $fields, $serialized ): void {
 		global $wpdb;
 
-		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'test_option', 'action' => 'remove', 'fields' => $fields ] ] ] ) );
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'remove',
+							'fields' => $fields,
+						],
+					],
+				]
+			)
+		);
 		$scrubber = new TestScrubber( $config, false );
 
 		$wpdb          = Mockery::mock( 'WPDB' );
