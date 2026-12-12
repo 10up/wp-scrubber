@@ -61,7 +61,7 @@ wp cache flush --network
 
 ## CLI Arguments
 
- * `--allowed-domains` - Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. `10up.com` and `get10up.com` are ignored by default.
+ * `--allowed-domains` - Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. `10up.com`, `get10up.com`, and `fueled.com` are ignored by default.
    * ex: `wp scrub all --allowed-domains=example.com,example.net`
  * `--allowed-emails` - Comma separated list of email addresses. Any WordPress user with this email will be ignored by the scrubbing scripts.
    * ex: `wp scrub all --allowed-emails=user1@example.com,user2@example.com`

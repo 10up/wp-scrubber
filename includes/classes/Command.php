@@ -111,7 +111,7 @@ class Command extends WP_CLI_Command {
 	 * ## OPTIONS
 	 *
 	 * [--allowed-domains]
-	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com and get10up.com are ignored by default.
+	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com, get10up.com, and fueled.com are ignored by default.
 	 *
 	 * [--allowed-emails]
 	 * : Comma separated list of email addresses. Any WordPress user with this email will be ignored by the scrubbing scripts.
@@ -136,7 +136,7 @@ class Command extends WP_CLI_Command {
 	 * ## OPTIONS
 	 *
 	 * [--allowed-domains]
-	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com and get10up.com are ignored by default.
+	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com, get10up.com, and fueled.com are ignored by default.
 	 *
 	 * [--allowed-emails]
 	 * : Comma separated list of email addresses. Any WordPress user with this email will be ignored by the scrubbing scripts.
