@@ -181,6 +181,38 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that a post that is already gone does not stop the run.
+	 */
+	public function test_scrub_post_types_delete_action_skips_missing_post() {
+		global $wpdb;
+
+		$_config  = [
+			'post_types' => [
+				[
+					'name'   => 'test_cpt',
+					'action' => 'delete',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
+		$scrubber = new JSONScrubber( $config, true );
+
+		$wpdb        = Mockery::mock( 'WPDB' );
+		$wpdb->posts = 'wp_posts';
+
+		$wpdb->shouldReceive( 'prepare' )->once()->andReturns( '' );
+		$wpdb->shouldReceive( 'get_col' )->once()->andReturns( [ 123 ] );
+
+		$this->assert_progress( 1 );
+
+		WP_Mock::userFunction( 'wp_delete_post' )->with( 123, true )->once()->andReturn( null );
+		WP_Mock::userFunction( 'get_post' )->with( 123 )->once()->andReturn( null );
+
+		$this->assertNull( $scrubber->scrub_post_types() );
+		$this->assertConditionsMet();
+	}
+
+	/**
 	 * Data provider for the `show_errors` setting.
 	 *
 	 * @return array

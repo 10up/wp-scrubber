@@ -130,7 +130,7 @@ Define which post types and their associated fields and meta fields to scrub.
 ```
 
 - `name`: The post type (e.g., post, page).
-- `action`: Set to `delete` to delete every post of this type, with its meta, revisions, and term relationships.
+- `action`: Set to `delete` to delete every post of this type, with its meta, revisions, and term relationships. A rule with `delete` cannot also have `fields` or `meta_fields`.
 - `fields`: Fields to scrub within the post type.
 	- `name`: Field name.
 	- `action`: Scrubbing action (`faker`, `replace`, `remove`).

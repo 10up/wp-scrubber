@@ -81,7 +81,7 @@ class JSONScrubber {
 				foreach ( $post_ids as $post_id ) {
 					$deleted = wp_delete_post( $post_id, true );
 
-					if ( $this->show_errors && ! $deleted ) {
+					if ( $this->show_errors && ! $deleted && get_post( $post_id ) ) {
 						WP_CLI::error( "Unable to delete post ID: {$post_id}" );
 					}
 
