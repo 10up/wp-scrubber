@@ -66,7 +66,6 @@ class CommandTest extends TestCase {
 	 * Test that the config path comes from the --config value.
 	 */
 	public function test_get_config_path_resolves_config_value() {
-		WP_Mock::userFunction( 'sanitize_text_field' )->andReturnArg( 0 );
 		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
 			function ( $value ) {
 				return rtrim( $value, '/' ) . '/';
@@ -81,5 +80,6 @@ class CommandTest extends TestCase {
 		$this->assertSame( WP_CONTENT_DIR . '/rules.json', $method->invoke( $command, [ 'config' => 'rules.json' ] ) );
 		$this->assertSame( WP_CONTENT_DIR . '/rules/site.json', $method->invoke( $command, [ 'config' => 'rules/site.json' ] ) );
 		$this->assertSame( '/etc/scrubber/rules.json', $method->invoke( $command, [ 'config' => '/etc/scrubber/rules.json' ] ) );
+		$this->assertSame( '/srv/my%20site/rules.json', $method->invoke( $command, [ 'config' => ' /srv/my%20site/rules.json ' ] ) );
 	}
 }

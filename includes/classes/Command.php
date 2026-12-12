@@ -202,7 +202,7 @@ class Command extends WP_CLI_Command {
 		$config_file = 'wp-scrubber.json';
 
 		if ( ! empty( $assoc_args['config'] ) ) {
-			$config_file = sanitize_text_field( $assoc_args['config'] );
+			$config_file = trim( $assoc_args['config'] );
 		}
 
 		if ( '/' === substr( $config_file, 0, 1 ) ) {
