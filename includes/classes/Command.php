@@ -49,14 +49,10 @@ class Command extends WP_CLI_Command {
 		$use_config    = ! empty( $assoc_args['config'] );
 		$ignore_config = ! empty( $assoc_args['ignore-config'] );
 
-		if ( $use_config ) {
-			return $this->from_config( $args, $assoc_args );
-		}
-
 		$config_path = trailingslashit( WP_CONTENT_DIR ) . 'wp-scrubber.json';
 
-		if ( file_exists( $config_path ) && ! $ignore_config ) {
-			return $this->from_config( $args, $assoc_args );
+		if ( ! $use_config && ! $ignore_config && file_exists( $config_path ) ) {
+			$use_config = true;
 		}
 
 		$allowed_domains = [
@@ -97,6 +93,10 @@ class Command extends WP_CLI_Command {
 
 		if ( in_array( 'comments', $modes, true ) ) {
 			Helpers\scrub_comments( 'WP_CLI::log' );
+		}
+
+		if ( $use_config ) {
+			$this->from_config( $args, $assoc_args );
 		}
 
 		// Flush the cache.
