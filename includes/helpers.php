@@ -221,14 +221,32 @@ function scrub_sensitive_data() {
 	global $wpdb;
 
 	$wpdb->query( "DELETE FROM {$wpdb->usermeta} WHERE meta_key IN ('_application_passwords','community-events-location','_new_email')" );
+	delete_site_option( 'network_admin_hash' );
+
+	if ( ! is_multisite() ) {
+		scrub_site_options();
+		return;
+	}
+
+	update_site_option( 'admin_email', 'admin@example.com' );
+	$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
+
+	foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
+		switch_to_blog( $blog_id );
+		scrub_site_options();
+		restore_current_blog();
+	}
+}
+
+/**
+ * Replace the admin email and remove pending admin email changes on the current site
+ *
+ * @return void
+ */
+function scrub_site_options() {
 	update_option( 'admin_email', 'admin@example.com' );
 	delete_option( 'new_admin_email' );
 	delete_option( 'adminhash' );
-	delete_site_option( 'network_admin_hash' );
-
-	if ( is_multisite() ) {
-		$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
-	}
 }
 
 /**
