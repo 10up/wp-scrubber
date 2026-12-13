@@ -11,13 +11,13 @@
   ],
   "require": {
     "php": ">=8.0",
-    "fakerphp/faker": "^1.23"
+    "fakerphp/faker": "1.23.1"
   },
   "require-dev": {
-    "10up/phpcs-composer": "^3.0.0",
-    "10up/wp_mock": "^1.0",
-    "phpunit/phpunit": "^9.6",
-    "wp-cli/wp-cli": "^2.11"
+    "10up/phpcs-composer": "3.0.0",
+    "10up/wp_mock": "1.0.1",
+    "phpunit/phpunit": "9.6.20",
+    "wp-cli/wp-cli": "2.11.0"
   },
   "scripts": {
     "lint": "phpcs -s .",
