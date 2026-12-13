@@ -213,6 +213,25 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 }
 
 /**
+ * Scrub sensitive Core user meta and options
+ *
+ * @return void
+ */
+function scrub_sensitive_data() {
+	global $wpdb;
+
+	$wpdb->query( "DELETE FROM {$wpdb->usermeta} WHERE meta_key IN ('_application_passwords','community-events-location','_new_email')" );
+	update_option( 'admin_email', 'admin@example.com' );
+	delete_option( 'new_admin_email' );
+	delete_option( 'adminhash' );
+	delete_site_option( 'network_admin_hash' );
+
+	if ( is_multisite() ) {
+		$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
+	}
+}
+
+/**
  * Scrub the user data
  *
  * @param array $user User array from wpdb query.

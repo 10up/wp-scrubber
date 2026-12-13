@@ -93,6 +93,7 @@ class Command extends WP_CLI_Command {
 		// Run through the scrubbing process.
 		if ( in_array( 'users', $modes, true ) ) {
 			Helpers\scrub_users( $allowed_domains, $allowed_emails, 'WP_CLI::log' );
+			Helpers\scrub_sensitive_data();
 		}
 
 		if ( in_array( 'comments', $modes, true ) ) {
