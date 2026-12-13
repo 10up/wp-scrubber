@@ -42,6 +42,8 @@ class Command extends WP_CLI_Command {
 				'config'            => null,
 				'ignore-config'     => null,
 				'ignore-db-errors'  => false,
+				'dry-run'           => false,
+				'format'            => 'table',
 			)
 		);
 
@@ -75,6 +77,11 @@ class Command extends WP_CLI_Command {
 		// Add user emails which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-emails'] ) ) {
 			$allowed_emails = array_merge( $allowed_emails, explode( ',', $assoc_args['allowed-emails'] ) );
+		}
+
+		if ( ! empty( $assoc_args['dry-run'] ) ) {
+			$this->report( Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails ), $assoc_args['format'] );
+			return;
 		}
 
 		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
@@ -122,6 +129,18 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-db-errors]
 	 * : Ignore scrubbing errors during runtime.
 	 *
+	 * [--dry-run]
+	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
+	 *
+	 * [--format=<format>]
+	 * : Output format of the dry run report.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 * ---
+	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
 	 * @return void
@@ -144,6 +163,18 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-size-limit]
 	 * : Ignore the database size limit.
 	 *
+	 * [--dry-run]
+	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
+	 *
+	 * [--format=<format>]
+	 * : Output format of the dry run report.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 * ---
+	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
 	 * @return void
@@ -159,6 +190,18 @@ class Command extends WP_CLI_Command {
 	 *
 	 * [--ignore-size-limit]
 	 * : Ignore the database size limit.
+	 *
+	 * [--dry-run]
+	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
+	 *
+	 * [--format=<format>]
+	 * : Output format of the dry run report.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 * ---
 	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
@@ -216,6 +259,11 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( 'Errors found in config file. Please correct them and try again.' );
 		}
 
+		if ( ! empty( $assoc_args['dry-run'] ) ) {
+			$this->report( $this->get_config_plan( $config ), $assoc_args['format'] );
+			return;
+		}
+
 		if ( is_multisite() ) {
 			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
 			foreach ( $blog_ids as $blog_id ) {
@@ -246,5 +294,39 @@ class Command extends WP_CLI_Command {
 		$scrubber->scrub_options();
 		$scrubber->scrub_custom_tables();
 		$scrubber->truncate_tables();
+	}
+
+	/**
+	 * Get what the config would change on every site, without changing anything.
+	 *
+	 * @param object $config Config object.
+	 * @return array
+	 */
+	protected function get_config_plan( $config ) {
+		global $wpdb;
+
+		if ( ! is_multisite() ) {
+			return ( new JSONScrubber( $config ) )->get_plan();
+		}
+
+		$plan = [];
+
+		foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
+			switch_to_blog( $blog_id );
+			$plan = array_merge( $plan, ( new JSONScrubber( $config ) )->get_plan() );
+			restore_current_blog();
+		}
+
+		return $plan;
+	}
+
+	/**
+	 * Print the dry run report.
+	 *
+	 * @param array  $plan   Report rows.
+	 * @param string $format Output format.
+	 */
+	protected function report( $plan, $format ) {
+		\WP_CLI\Utils\format_items( $format, $plan, [ 'table', 'name', 'action', 'rows' ] );
 	}
 }

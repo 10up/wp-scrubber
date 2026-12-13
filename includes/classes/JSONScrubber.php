@@ -227,6 +227,119 @@ class JSONScrubber {
 	}
 
 	/**
+	 * Get what the config would change, without changing anything.
+	 *
+	 * @return array Report rows with table, name, action and rows.
+	 */
+	public function get_plan() {
+		global $wpdb;
+
+		$plan = [];
+
+		if ( ! empty( $this->config->user_data ) ) {
+			$plan = array_merge( $plan, $this->get_object_plan( $this->config->user_data, 'user' ) );
+		}
+
+		foreach ( $this->config->post_types ?? [] as $post_type ) {
+			$plan = array_merge( $plan, $this->get_object_plan( $post_type, 'post' ) );
+		}
+
+		foreach ( $this->config->taxonomies ?? [] as $taxonomy ) {
+			$plan = array_merge( $plan, $this->get_object_plan( $taxonomy, 'term' ) );
+		}
+
+		foreach ( $this->config->options ?? [] as $option ) {
+			$count  = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name = %s", $option->name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$plan[] = Helpers\get_plan_row( $wpdb->options, $option->name, $option->action, $count );
+		}
+
+		foreach ( $this->config->custom_tables ?? [] as $table ) {
+			$name = $this->get_table_name( $table->name );
+			$rows = Helpers\count_table_rows( $name );
+
+			foreach ( $table->columns as $column ) {
+				$plan[] = Helpers\get_plan_row( $name, $column->name, $column->action, $rows );
+			}
+		}
+
+		foreach ( $this->config->truncate_tables ?? [] as $table ) {
+			$name   = $this->get_table_name( $table );
+			$plan[] = Helpers\get_plan_row( $name, '*', 'truncate', Helpers\count_table_rows( $name ) );
+		}
+
+		return $plan;
+	}
+
+	/**
+	 * Get the report rows for one user, post type or taxonomy rule.
+	 *
+	 * @param object $object_config Rule from the config.
+	 * @param string $object_type   One of user, post or term.
+	 * @return array
+	 */
+	protected function get_object_plan( object $object_config, string $object_type ) {
+		global $wpdb;
+
+		$plan = [];
+
+		switch ( $object_type ) {
+			case 'user':
+				$table      = $wpdb->users;
+				$meta_table = $wpdb->usermeta;
+				$count      = Helpers\count_table_rows( $wpdb->users );
+				$meta_sql   = "SELECT COUNT(*) FROM {$wpdb->usermeta} WHERE meta_key = %s";
+				break;
+
+			case 'term':
+				$table      = $wpdb->terms;
+				$meta_table = $wpdb->termmeta;
+				$count      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->term_taxonomy} WHERE taxonomy = %s", $object_config->name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$meta_sql   = "SELECT COUNT(*) FROM {$wpdb->termmeta} m JOIN {$wpdb->term_taxonomy} t ON t.term_id = m.term_id WHERE t.taxonomy = %s AND m.meta_key = %s";
+				break;
+
+			default:
+				$table      = $wpdb->posts;
+				$meta_table = $wpdb->postmeta;
+				$count      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s", $object_config->name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$meta_sql   = "SELECT COUNT(*) FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type = %s AND m.meta_key = %s";
+				break;
+		}
+
+		if ( 'post' === $object_type && ! empty( $object_config->fields ) ) {
+			$count += (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} r JOIN {$wpdb->posts} p ON r.post_parent = p.ID WHERE r.post_type = 'revision' AND p.post_type = %s", $object_config->name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+
+		foreach ( $object_config->fields ?? [] as $field ) {
+			$field_table = ( 'term' === $object_type && 'description' === $field->name ) ? $wpdb->term_taxonomy : $table;
+			$plan[]      = Helpers\get_plan_row( $field_table, $field->name, $field->action, $count );
+		}
+
+		foreach ( $object_config->meta_fields ?? [] as $meta_field ) {
+			$args   = 'user' === $object_type ? [ $meta_field->name ] : [ $object_config->name, $meta_field->name ];
+			$rows   = $wpdb->get_var( $wpdb->prepare( $meta_sql, ...$args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$plan[] = Helpers\get_plan_row( $meta_table, $meta_field->name, $meta_field->action, $rows );
+		}
+
+		return $plan;
+	}
+
+	/**
+	 * Replace the default table prefix with the current site prefix.
+	 *
+	 * @param string $name Table name.
+	 * @return string
+	 */
+	protected function get_table_name( $name ) {
+		global $wpdb;
+
+		if ( str_starts_with( $name, 'wp_' ) ) {
+			$name = preg_replace( '/^wp_/', $wpdb->prefix, $name );
+		}
+
+		return $name;
+	}
+
+	/**
 	 * Scrubs an object by type.
 	 *
 	 * @param int    $object_id     The ID of the object to scrub.

@@ -67,6 +67,10 @@ wp cache flush --network
    * ex: `wp scrub all --allowed-emails=user1@example.com,user2@example.com`
  * `--ignore-size-limit` - Ignore the database size limit.
    * ex: `wp scrub all --ignore-size-limit
+ * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config.
+   * ex: `wp scrub all --dry-run`
+ * `--format` - Output format of the dry run report, `table` or `json`.
+   * ex: `wp scrub all --dry-run --format=json`
 
 ## Database Size Limit
 WP Scrubber includes a database size limit of 2GB. This limit exists as a failsafe to prevent the scrubbing action from taking effect on large sites, unless the developer chosen to ignore the warning.

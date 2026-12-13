@@ -287,6 +287,91 @@ function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] )
 }
 
 /**
+ * Build one row of the dry run report.
+ *
+ * @param string $table  Table name.
+ * @param string $name   Column, meta key, option name or "*".
+ * @param string $action Action the scrub would take.
+ * @param int    $rows   Number of rows the scrub would touch.
+ * @return array
+ */
+function get_plan_row( $table, $name, $action, $rows ) {
+	return [
+		'table'  => $table,
+		'name'   => $name,
+		'action' => $action,
+		'rows'   => (int) $rows,
+	];
+}
+
+/**
+ * Count the rows in a table.
+ *
+ * @param string $table Table name.
+ * @return int
+ */
+function count_table_rows( $table ) {
+	global $wpdb;
+
+	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+}
+
+/**
+ * Count the rows of a meta table with a given meta key.
+ *
+ * @param string $table    Meta table name.
+ * @param string $meta_key Meta key.
+ * @return int
+ */
+function count_meta_rows( $table, $meta_key ) {
+	global $wpdb;
+
+	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE meta_key = %s", $meta_key ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+}
+
+/**
+ * Get what the default scrub would change, without changing anything.
+ *
+ * @param array $modes           Areas to scrub.
+ * @param array $allowed_domains Allowed email domains.
+ * @param array $allowed_emails  Allowed email addresses.
+ * @return array Report rows.
+ */
+function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [] ) {
+	global $wpdb;
+
+	$plan = [];
+
+	if ( in_array( 'users', $modes, true ) ) {
+		$users = $wpdb->get_results( "SELECT ID, user_login, user_email FROM {$wpdb->users}", 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$count = 0;
+
+		foreach ( $users as $user ) {
+			if ( should_scrub_user( $user, $allowed_domains, $allowed_emails ) ) {
+				++$count;
+			}
+		}
+
+		$plan[] = get_plan_row( $wpdb->users, '*', 'replace', $count );
+
+		foreach ( [ 'description', 'session_tokens' ] as $meta_key ) {
+			$plan[] = get_plan_row( $wpdb->usermeta, $meta_key, 'remove', count_meta_rows( $wpdb->usermeta, $meta_key ) );
+		}
+
+		foreach ( [ 'first_name', 'last_name', 'nickname' ] as $meta_key ) {
+			$plan[] = get_plan_row( $wpdb->usermeta, $meta_key, 'replace', count_meta_rows( $wpdb->usermeta, $meta_key ) );
+		}
+	}
+
+	if ( in_array( 'comments', $modes, true ) ) {
+		$plan[] = get_plan_row( $wpdb->comments, '*', 'truncate', count_table_rows( $wpdb->comments ) );
+		$plan[] = get_plan_row( $wpdb->commentmeta, '*', 'truncate', count_table_rows( $wpdb->commentmeta ) );
+	}
+
+	return $plan;
+}
+
+/**
  * Get dummy users from csv file.
  *
  * @return array

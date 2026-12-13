@@ -377,6 +377,186 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that get_plan reports tables, names and row counts without writing or exposing values.
+	 */
+	public function test_get_plan() {
+		global $wpdb;
+
+		$_config = [
+			'user_data'       => [
+				'fields'      => [
+					[
+						'name'   => 'user_email',
+						'action' => 'replace',
+						'value'  => 'secret@example.org',
+					],
+				],
+				'meta_fields' => [
+					[
+						'name'   => 'billing_phone',
+						'action' => 'remove',
+					],
+				],
+			],
+			'post_types'      => [
+				[
+					'name'        => 'book',
+					'fields'      => [
+						[
+							'name'       => 'post_title',
+							'action'     => 'faker',
+							'faker_type' => 'sentence',
+						],
+					],
+					'meta_fields' => [
+						[
+							'name'   => 'isbn',
+							'action' => 'remove',
+						],
+					],
+				],
+			],
+			'taxonomies'      => [
+				[
+					'name'        => 'genre',
+					'fields'      => [
+						[
+							'name'   => 'description',
+							'action' => 'remove',
+						],
+					],
+					'meta_fields' => [],
+				],
+			],
+			'options'         => [
+				[
+					'name'   => 'api_key',
+					'action' => 'replace',
+					'value'  => 'secret-key',
+				],
+			],
+			'custom_tables'   => [
+				[
+					'name'        => 'wp_orders',
+					'primary_key' => 'id',
+					'columns'     => [
+						[
+							'name'   => 'email',
+							'action' => 'remove',
+						],
+					],
+				],
+			],
+			'truncate_tables' => [ 'wp_logs' ],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$counts = [
+			'SELECT COUNT(*) FROM wp_users'  => '7',
+			"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = 'billing_phone'" => '5',
+			"SELECT COUNT(*) FROM wp_posts WHERE post_type = 'book'" => '10',
+			"SELECT COUNT(*) FROM wp_posts r JOIN wp_posts p ON r.post_parent = p.ID WHERE r.post_type = 'revision' AND p.post_type = 'book'" => '4',
+			"SELECT COUNT(*) FROM wp_postmeta m JOIN wp_posts p ON p.ID = m.post_id WHERE p.post_type = 'book' AND m.meta_key = 'isbn'" => '9',
+			"SELECT COUNT(*) FROM wp_term_taxonomy WHERE taxonomy = 'genre'" => '3',
+			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'api_key'" => '1',
+			'SELECT COUNT(*) FROM wp_orders' => '12',
+			'SELECT COUNT(*) FROM wp_logs'   => '40',
+		];
+
+		$wpdb                = Mockery::mock( 'WPDB' );
+		$wpdb->prefix        = 'wp_';
+		$wpdb->users         = 'wp_users';
+		$wpdb->usermeta      = 'wp_usermeta';
+		$wpdb->posts         = 'wp_posts';
+		$wpdb->postmeta      = 'wp_postmeta';
+		$wpdb->terms         = 'wp_terms';
+		$wpdb->termmeta      = 'wp_termmeta';
+		$wpdb->term_taxonomy = 'wp_term_taxonomy';
+		$wpdb->options       = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->andReturnUsing(
+				function ( $query, ...$args ) {
+					return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_var' )
+			->andReturnUsing(
+				function ( $query ) use ( $counts ) {
+					return $counts[ $query ];
+				}
+			);
+
+		$wpdb->shouldNotReceive( 'update', 'delete', 'query', 'insert' );
+
+		$plan = ( new JSONScrubber( $config ) )->get_plan();
+
+		$this->assertSame(
+			[
+				[
+					'table'  => 'wp_users',
+					'name'   => 'user_email',
+					'action' => 'replace',
+					'rows'   => 7,
+				],
+				[
+					'table'  => 'wp_usermeta',
+					'name'   => 'billing_phone',
+					'action' => 'remove',
+					'rows'   => 5,
+				],
+				[
+					'table'  => 'wp_posts',
+					'name'   => 'post_title',
+					'action' => 'faker',
+					'rows'   => 14,
+				],
+				[
+					'table'  => 'wp_postmeta',
+					'name'   => 'isbn',
+					'action' => 'remove',
+					'rows'   => 9,
+				],
+				[
+					'table'  => 'wp_term_taxonomy',
+					'name'   => 'description',
+					'action' => 'remove',
+					'rows'   => 3,
+				],
+				[
+					'table'  => 'wp_options',
+					'name'   => 'api_key',
+					'action' => 'replace',
+					'rows'   => 1,
+				],
+				[
+					'table'  => 'wp_orders',
+					'name'   => 'email',
+					'action' => 'remove',
+					'rows'   => 12,
+				],
+				[
+					'table'  => 'wp_logs',
+					'name'   => '*',
+					'action' => 'truncate',
+					'rows'   => 40,
+				],
+			],
+			$plan
+		);
+
+		$this->assertStringNotContainsString( 'secret', json_encode( $plan ) );
+	}
+
+	/**
+	 * Test that get_plan is empty for an empty config.
+	 */
+	public function test_get_plan_no_config() {
+		$this->assertSame( [], ( new JSONScrubber( new stdClass() ) )->get_plan() );
+	}
+
+	/**
 	 * Helper method for progress assertions to reduce code.
 	 * This method will assert the progress bar is created and ticked.
 	 *
