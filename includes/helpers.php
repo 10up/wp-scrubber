@@ -136,6 +136,7 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 
 	$offset   = 0;
 	$user_ids = [];
+	$progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing users', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->users}_temp" ) );
 
 	while ( true ) {
 		$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_email FROM {$wpdb->users}_temp LIMIT 1000 OFFSET %d", $offset ), 'ARRAY_A' );
@@ -154,10 +155,13 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 			$dummy_user = $dummy_users[ $user_id % 1000 ];
 
 			scrub_user( $user, $dummy_user, $allowed_domains, $allowed_emails );
+			$progress->tick();
 		}
 
 		$offset += 1000;
 	}
+
+	$progress->finish();
 
 	log( ' - Duplicating user meta table into temp table...', $logger );
 
