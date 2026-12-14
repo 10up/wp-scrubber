@@ -9,7 +9,7 @@
  * Plugin URI:        https://github.com/10up/wp-scrubber
  * Description:       A tool for scrubbing sensitive data from production databases. Available through CLI. Includes actions and filters for extensibility.
  * Version:           1.1.0
- * Requires PHP:      8.0+
+ * Requires PHP:      8.2+
  * Author:            10up
  * Author URI:        https://10up.com
  * License:           GPL v2 or later
