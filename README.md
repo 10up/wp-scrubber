@@ -66,6 +66,37 @@ wp site list --field=url | xargs -n1 -I % wp --url=% cache flush
 wp cache flush --network
 ```
 
+## Verify a Scrub
+
+After a scrub, run `wp scrub verify` to check that no unscrubbed data is left. It runs the same rules as `wp scrub all`, including the JSON config, as a read-only check. It writes nothing, does not prompt and does not fire `wp_scrubber_before_scrub` or `wp_scrubber_after_scrub`.
+
+```
+wp scrub verify
+wp scrub verify --format=json
+```
+
+It lists each rule with the number of rows that still hold unscrubbed data. It exits with an error when any rule has rows left or a count query fails, for example because a table or column in the config does not exist, and with success when all are 0. With `--format=json` the success message is left out, so the output stays valid JSON. In the JSON, `rows` is a number, `"not checked"` or `"error"`.
+
+On a multisite, it checks comments on the current site only, like `wp scrub comments`. Run it with `--url` for each site, as with the scrub:
+
+```
+wp site list --field=url | xargs -n1 -I % wp --url=% scrub verify
+```
+
+It takes the same `--allowed-domains`, `--allowed-emails`, `--config` and `--ignore-config` options as `wp scrub all`. Use the same values as the scrub, or users kept by the scrub are reported as left.
+
+What counts as left:
+ * Users: users the scrub does not keep (allowed domains and emails) whose email is not the dummy email the scrub writes for their ID. When the config changes `user_email`, verify cannot tell allowed users from other users, so the users row shows `not checked`.
+ * User meta `first_name`, `last_name` and `nickname`: rows of existing users that do not hold the dummy value the scrub writes for their user.
+ * Emptied user meta: rows that are not empty. Replaced `admin_email` options and network meta: rows that are not `admin@example.com`.
+ * Deleted meta keys and options, `remove` meta fields and options (including `%` patterns), post types with `delete`, emptied tables and `truncate_tables`: rows that still exist.
+ * `remove` fields and columns: rows that are not empty. `replace` fields, meta fields, columns and options: rows that do not hold the replacement value.
+ * `clear_fields` options: options where a listed field is not empty.
+ * `faker` rules write random values, so they cannot be checked and are listed as `not checked`.
+ * Users columns and user meta keys that a config `user_data` rule also writes are checked only against the config rule, because it runs after the default scrub.
+
+Options that WordPress or a plugin creates again when a page loads, such as `widget_%` or `_transient_%`, can show as left after a `remove` rule.
+
 ## CLI Arguments
 
  * `--allowed-domains` - Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. `10up.com`, `get10up.com`, and `fueled.com` are ignored by default.
@@ -80,7 +111,7 @@ wp cache flush --network
    * ex: `wp scrub all --config=/path/to/rules.json`
  * `--ignore-config` - Do not use the `wp-scrubber.json` file in `wp-content/`.
    * ex: `wp scrub all --ignore-config`
- * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config.
+ * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config. A count that fails, for example because a table does not exist, shows as `error`.
    * ex: `wp scrub all --dry-run`
  * `--format` - Output format of the dry run report, `table` or `json`. Ignored without `--dry-run`.
    * ex: `wp scrub all --dry-run --format=json`
