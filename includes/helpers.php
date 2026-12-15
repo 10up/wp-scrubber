@@ -226,14 +226,7 @@ function scrub_sensitive_data() {
 		return;
 	}
 
-	$wpdb->update(
-		$wpdb->sitemeta,
-		[ 'meta_value' => 'admin@example.com' ],
-		[
-			'meta_key' => 'admin_email',
-			'site_id'  => get_current_network_id(),
-		]
-	);
+	$wpdb->update( $wpdb->sitemeta, [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
 	$wpdb->delete( $wpdb->sitemeta, [ 'meta_key' => 'network_admin_hash' ] );
 	$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
 	$wpdb->query( "TRUNCATE TABLE {$wpdb->signups}" );

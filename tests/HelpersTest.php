@@ -100,19 +100,11 @@ class HelpersTest extends TestCase {
 		$wpdb->blogs            = 'wp_blogs';
 
 		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
-		WP_Mock::userFunction( 'get_current_network_id' )->andReturn( 1 );
 		WP_Mock::userFunction( 'update_option' )->never();
 		WP_Mock::userFunction( 'delete_option' )->never();
 		WP_Mock::userFunction( 'update_site_option' )->never();
 		WP_Mock::userFunction( 'delete_site_option' )->never();
-		$wpdb->shouldReceive( 'update' )->once()->with(
-			'wp_sitemeta',
-			[ 'meta_value' => 'admin@example.com' ],
-			[
-				'meta_key' => 'admin_email',
-				'site_id'  => 1,
-			]
-		);
+		$wpdb->shouldReceive( 'update' )->once()->with( 'wp_sitemeta', [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
 		$wpdb->shouldReceive( 'delete' )->once()->with( 'wp_sitemeta', [ 'meta_key' => 'network_admin_hash' ] );
 		$wpdb->shouldReceive( 'query' )->once()->with( 'TRUNCATE TABLE wp_registration_log' );
 		$wpdb->shouldReceive( 'query' )->once()->with( 'TRUNCATE TABLE wp_signups' );
