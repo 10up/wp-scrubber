@@ -118,6 +118,10 @@ class JSONScrubber {
 	protected function delete_posts_of_post_type( string $post_type ) {
 		global $wpdb;
 
+		if ( ! post_type_exists( $post_type ) ) {
+			WP_CLI::warning( "Post type {$post_type} is not registered. Its posts are deleted, but their term relationships are kept and term counts are not updated." );
+		}
+
 		$total      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s", $post_type ) );
 		$progress   = \WP_CLI\Utils\make_progress_bar( "Deleting {$post_type} posts", $total );
 		$taxonomies = get_object_taxonomies( $post_type );

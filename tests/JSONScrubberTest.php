@@ -190,6 +190,43 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that an unregistered post type warns once and is still deleted.
+	 */
+	public function test_scrub_post_types_delete_action_unregistered_warns() {
+		$scrubber = new JSONScrubber( $this->delete_config(), true );
+		$queries  = $this->mock_delete_wpdb( [ [ 123 ], [], [] ], 1, 1, false );
+
+		$this->assert_delete_progress( [ 1 ] );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'warning' )->with( Mockery::pattern( '/Post type test_cpt is not registered\./' ) )->once();
+
+		WP_CLI::set_logger( $logger );
+
+		$this->assertNull( $scrubber->scrub_post_types() );
+		$this->assertContains( 'DELETE FROM wp_posts WHERE ID IN (123)', $queries->getArrayCopy() );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a registered post type does not warn.
+	 */
+	public function test_scrub_post_types_delete_action_registered_no_warning() {
+		$scrubber = new JSONScrubber( $this->delete_config(), true );
+
+		$this->mock_delete_wpdb( [ [ 123 ], [], [] ], 1 );
+		$this->assert_delete_progress( [ 1 ] );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'warning' )->never();
+
+		WP_CLI::set_logger( $logger );
+
+		$this->assertNull( $scrubber->scrub_post_types() );
+		$this->assertConditionsMet();
+	}
+
+	/**
 	 * Test that a failed delete query stops the run only when errors are shown.
 	 *
 	 * @dataProvider show_errors_provider
@@ -270,9 +307,10 @@ final class JSONScrubberTest extends TestCase {
 	 * @param array $columns      Results of each get_col call, in order.
 	 * @param int   $total        Number of posts to delete.
 	 * @param mixed $query_result Result of each query call.
+	 * @param bool  $registered   Whether the post type is registered.
 	 * @return ArrayObject The queries run.
 	 */
-	private function mock_delete_wpdb( $columns, $total = 2, $query_result = 1 ) {
+	private function mock_delete_wpdb( $columns, $total = 2, $query_result = 1, $registered = true ) {
 		global $wpdb;
 
 		$queries = new ArrayObject();
@@ -314,7 +352,11 @@ final class JSONScrubberTest extends TestCase {
 				'update_count_callback' => '',
 			]
 		);
-		WP_Mock::userFunction( 'post_type_exists' )->andReturn( true );
+		WP_Mock::userFunction( 'post_type_exists' )->andReturnUsing(
+			function ( $name ) use ( $registered ) {
+				return 'test_cpt' === $name ? $registered : true;
+			}
+		);
 
 		return $queries;
 	}
