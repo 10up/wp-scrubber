@@ -49,14 +49,10 @@ class Command extends WP_CLI_Command {
 		$use_config    = ! empty( $assoc_args['config'] );
 		$ignore_config = ! empty( $assoc_args['ignore-config'] );
 
-		if ( $use_config ) {
-			return $this->from_config( $args, $assoc_args );
-		}
-
 		$config_path = trailingslashit( WP_CONTENT_DIR ) . 'wp-scrubber.json';
 
-		if ( file_exists( $config_path ) && ! $ignore_config ) {
-			return $this->from_config( $args, $assoc_args );
+		if ( ! $use_config && ! $ignore_config && file_exists( $config_path ) ) {
+			$use_config = true;
 		}
 
 		$allowed_domains = [
@@ -90,6 +86,8 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( "This database is larger than {$size_limit}MB. Ignore this warning with `--ignore-size-limit`" );
 		}
 
+		$config = $use_config ? $this->load_config( $args ) : null;
+
 		// Run through the scrubbing process.
 		if ( in_array( 'users', $modes, true ) ) {
 			Helpers\scrub_users( $allowed_domains, $allowed_emails, 'WP_CLI::log' );
@@ -97,6 +95,10 @@ class Command extends WP_CLI_Command {
 
 		if ( in_array( 'comments', $modes, true ) ) {
 			Helpers\scrub_comments( 'WP_CLI::log' );
+		}
+
+		if ( null !== $config ) {
+			$this->from_config( $config, $assoc_args );
 		}
 
 		// Flush the cache.
@@ -169,20 +171,12 @@ class Command extends WP_CLI_Command {
 	}
 
 	/**
-	 * Run scrubbing functions defined in json config file.
+	 * Load and validate the JSON config file.
 	 *
-	 * ## OPTIONS
-	 *
-	 * [<path>]
-	 * : Path to the JSON config file relative to wp-content/ - Defaults to wp-scrubber.json
-	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
-	 * @return void
+	 * @param array $args Positional arguments passed to the command.
+	 * @return object
 	 */
-	protected function from_config( $args, $assoc_args ) {
-		global $wpdb;
-
+	protected function load_config( $args ) {
 		$config_file = 'wp-scrubber.json';
 
 		if ( ! empty( $args[0] ) ) {
@@ -194,7 +188,6 @@ class Command extends WP_CLI_Command {
 		}
 
 		$config_path = trailingslashit( WP_CONTENT_DIR ) . $config_file;
-		$show_errors = empty( $assoc_args['ignore-db-errors'] );
 
 		if ( ! file_exists( $config_path ) ) {
 			WP_CLI::error( 'File does not exist: ' . $config_path );
@@ -215,6 +208,21 @@ class Command extends WP_CLI_Command {
 			}
 			WP_CLI::error( 'Errors found in config file. Please correct them and try again.' );
 		}
+
+		return $config;
+	}
+
+	/**
+	 * Run the scrubbing rules from a loaded config.
+	 *
+	 * @param object $config     Config object.
+	 * @param array  $assoc_args Associative arguments passed to the command.
+	 * @return void
+	 */
+	protected function from_config( $config, $assoc_args ) {
+		global $wpdb;
+
+		$show_errors = empty( $assoc_args['ignore-db-errors'] );
 
 		if ( is_multisite() ) {
 			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
