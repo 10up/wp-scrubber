@@ -14,6 +14,22 @@ use TenUpWPScrubber\JSONScrubber;
 class TestScrubber extends JSONScrubber {
 
 	/**
+	 * Option names that triggered the unreadable objects warning.
+	 *
+	 * @var array
+	 */
+	public static $warned = [];
+
+	/**
+	 * Record the warning instead of sending it to WP-CLI.
+	 *
+	 * @param string $option_name Option name.
+	 */
+	protected function warn_unreadable_objects( string $option_name ) {
+		self::$warned[] = $option_name;
+	}
+
+	/**
 	 * Scrubs an object by type.
 	 * This is an override method specifically for testing purposes.
 	 * It allows us to test the main scrub functions in isolation.

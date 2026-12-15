@@ -35,6 +35,8 @@ Note: On WordPress VIP, scrubbing commands will occur automatically when copying
 
  * All exisiting passwords are replaced with a random password.
  * Email, user_login and display_name are replaced with dummy values.
+ * User meta `description` and `session_tokens` are emptied, and `_application_passwords`, `community-events-location` and `_new_email` are deleted.
+ * The `admin_email` option is set to `admin@example.com`, and `new_admin_email` and `adminhash` are deleted. On multisite this runs on every site, the network `admin_email` is replaced, `network_admin_hash` is deleted, and `registration_log` and `signups` are emptied.
 
 To only scrub users run the following command:
 
@@ -67,6 +69,10 @@ wp cache flush --network
    * ex: `wp scrub all --allowed-emails=user1@example.com,user2@example.com`
  * `--ignore-size-limit` - Ignore the database size limit.
    * ex: `wp scrub all --ignore-size-limit
+ * `--config=<file>` - Path to the JSON config file. A relative path is relative to `wp-content/`. An absolute path is used as is.
+   * ex: `wp scrub all --config=/path/to/rules.json`
+ * `--ignore-config` - Do not use the `wp-scrubber.json` file in `wp-content/`.
+   * ex: `wp scrub all --ignore-config`
 
 ## Database Size Limit
 WP Scrubber includes a database size limit of 2GB. This limit exists as a failsafe to prevent the scrubbing action from taking effect on large sites, unless the developer chosen to ignore the warning.
@@ -104,6 +110,7 @@ WP Scrubber scrubs PII based on where WordPress core stores data (users, comment
 ## JSON Configuration
 WP Scrubber also includes the option to configure scrubbing rules using a JSON configuration file. This allows for more detailed and flexible scrubbing rules for post types, taxonomies, options, user data, custom tables, and truncating tables.
 To use the JSON configuration, create a `wp-scrubber.json` file in the `wp-content` directory of your WordPress installation. The plugin will automatically detect and use this file for scrubbing rules.
+When the plugin uses a config file, it first runs the default user and comment scrub, then the config rules.
 
 ### JSON Configuration Structure
 
@@ -130,6 +137,13 @@ Define which post types and their associated fields and meta fields to scrub.
 ```
 
 - `name`: The post type (e.g., post, page).
+- `action`: Set to `delete` to delete every post of this type. A rule with `delete` cannot also have `fields` or `meta_fields`.
+	- Deletes the posts, their revisions and autosaves, their post meta, their comments and comment meta, and their term relationships in the taxonomies registered for the post type, in batches of 1000.
+	- The post type and its taxonomies must be registered (their plugin active) when `wp scrub` runs. Otherwise the term relationships are kept and term counts are not updated, and the command prints a warning.
+	- Runs raw SQL, like the rest of the scrubber. It fires no WordPress hooks, so plugins such as search sync or CRM integrations do not react, and it does not touch files.
+	- Attachments that belong to a deleted post are kept and become unattached. Other child posts are kept.
+	- `attachment` is rejected. Deleting media rows in SQL would leave the files behind, and deleting the files could reach a production bucket the copy shares.
+	- Recounts the affected terms with SQL. It counts published posts of the post types the taxonomy is registered for, like WordPress core, but ignores the `update_post_term_count_statuses` filter and custom `update_count_callback` functions.
 - `fields`: Fields to scrub within the post type.
 	- `name`: Field name.
 	- `action`: Scrubbing action (`faker`, `replace`, `remove`).
@@ -179,8 +193,14 @@ Define WordPress options to scrub.
 }
 ```
 
-- `name`: Option name.
+- `name`: Option name. A name that contains `%` is a SQL LIKE pattern, for example `%api_key%`. `%` is the only wildcard. `_` matches a literal underscore.
 - `action`, `faker_type`, `value`: As described above.
+- `clear_fields`: An action that keeps the option and sets the keys in `fields` to an empty string at any depth inside a serialized or JSON option value. A serialized `stdClass` is supported like an array. Other objects are skipped with a warning and stay unchanged. An option is only rewritten when a key was cleared.
+- `fields`: Required array of keys with `clear_fields`, and not allowed with any other action.
+
+```json
+{ "name": "my_settings", "action": "clear_fields", "fields": [ "api_key" ] }
+```
 
 #### User Data
 Define user data fields to scrub.

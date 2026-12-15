@@ -25,6 +25,10 @@
                     "faker_type": "randomDigit"
                 }
             ]
+        },
+        {
+            "name": "form_entry",
+            "action": "delete"
         }
     ],
     "taxonomies": [
