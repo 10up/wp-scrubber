@@ -67,6 +67,10 @@ wp cache flush --network
    * ex: `wp scrub all --allowed-emails=user1@example.com,user2@example.com`
  * `--ignore-size-limit` - Ignore the database size limit.
    * ex: `wp scrub all --ignore-size-limit
+ * `--config=<file>` - Path to the JSON config file. A relative path is relative to `wp-content/`. An absolute path is used as is.
+   * ex: `wp scrub all --config=/path/to/rules.json`
+ * `--ignore-config` - Do not use the `wp-scrubber.json` file in `wp-content/`.
+   * ex: `wp scrub all --ignore-config`
 
 ## Database Size Limit
 WP Scrubber includes a database size limit of 2GB. This limit exists as a failsafe to prevent the scrubbing action from taking effect on large sites, unless the developer chosen to ignore the warning.

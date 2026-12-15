@@ -126,4 +126,68 @@ class CommandTest extends TestCase {
 
 		$this->assertSame( [ 'load', 'comments', 'config' ], array_values( array_unique( $calls ) ) );
 	}
+
+	/**
+	 * Test that the config path comes from the --config value.
+	 */
+	public function test_get_config_path_resolves_config_value() {
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+		WP_Mock::userFunction( 'path_is_absolute' )->andReturnUsing(
+			function ( $path ) {
+				return 1 === preg_match( '#^([a-zA-Z]:[\\\\/]|/)#', $path );
+			}
+		);
+
+		$command = new Command();
+		$method  = new ReflectionMethod( $command, 'get_config_path' );
+		$method->setAccessible( true );
+
+		$this->assertSame( WP_CONTENT_DIR . '/wp-scrubber.json', $method->invoke( $command, [] ) );
+		$this->assertSame( WP_CONTENT_DIR . '/rules.json', $method->invoke( $command, [ 'config' => 'rules.json' ] ) );
+		$this->assertSame( WP_CONTENT_DIR . '/rules/site.json', $method->invoke( $command, [ 'config' => 'rules/site.json' ] ) );
+		$this->assertSame( '/etc/scrubber/rules.json', $method->invoke( $command, [ 'config' => '/etc/scrubber/rules.json' ] ) );
+		$this->assertSame( 'C:\\sites\\wp-scrubber.json', $method->invoke( $command, [ 'config' => 'C:\\sites\\wp-scrubber.json' ] ) );
+		$this->assertSame( '/srv/my%20site/rules.json', $method->invoke( $command, [ 'config' => ' /srv/my%20site/rules.json ' ] ) );
+	}
+
+	/**
+	 * Test that a bare --config or an empty --config value is rejected.
+	 *
+	 * @dataProvider invalid_config_provider
+	 *
+	 * @param mixed $value The --config value.
+	 */
+	public function test_get_config_path_rejects_invalid_config_value( $value ) {
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'error' )
+			->once()
+			->with( 'The --config option needs a file path, for example --config=wp-scrubber.json.' )
+			->andThrow( new RuntimeException( 'halt' ) );
+		WP_CLI::set_logger( $logger );
+
+		$command = new Command();
+		$method  = new ReflectionMethod( $command, 'get_config_path' );
+		$method->setAccessible( true );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'halt' );
+
+		$method->invoke( $command, [ 'config' => $value ] );
+	}
+
+	/**
+	 * Values for a --config option without a usable path.
+	 *
+	 * @return array
+	 */
+	public function invalid_config_provider() {
+		return [
+			'bare flag'   => [ true ],
+			'empty value' => [ '' ],
+		];
+	}
 }
