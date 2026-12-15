@@ -138,8 +138,8 @@ Define which post types and their associated fields and meta fields to scrub.
 
 - `name`: The post type (e.g., post, page).
 - `action`: Set to `delete` to delete every post of this type. A rule with `delete` cannot also have `fields` or `meta_fields`.
-	- Deletes the posts, their revisions and autosaves, their post meta, their comments and comment meta, and their term relationships in the taxonomies registered for the post type, in batches of 1000.
-	- The post type and its taxonomies must be registered (their plugin active) when `wp scrub` runs. Otherwise the term relationships are kept and term counts are not updated, and the command prints a warning.
+	- Deletes the posts, their revisions and autosaves, their post meta, their comments and comment meta, and all their term relationships, in batches of 1000.
+	- The post type and its taxonomies should be registered (their plugin active) when `wp scrub` runs. Otherwise term counts for unregistered taxonomies are not recounted, and the command prints a warning.
 	- Runs raw SQL, like the rest of the scrubber. It fires no WordPress hooks, so plugins such as search sync or CRM integrations do not react, and it does not touch files.
 	- Attachments that belong to a deleted post are kept and become unattached. Other child posts are kept.
 	- `attachment` is rejected. Deleting media rows in SQL would leave the files behind, and deleting the files could reach a production bucket the copy shares.

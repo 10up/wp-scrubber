@@ -119,7 +119,7 @@ class JSONScrubber {
 		global $wpdb;
 
 		if ( ! post_type_exists( $post_type ) ) {
-			WP_CLI::warning( "Post type {$post_type} is not registered. Its posts are deleted, but their term relationships are kept and term counts are not updated." );
+			WP_CLI::warning( "Post type {$post_type} is not registered. Its posts are deleted, but term counts for its unregistered taxonomies are not recounted." );
 		}
 
 		$total      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s", $post_type ) );
@@ -135,17 +135,12 @@ class JSONScrubber {
 				break;
 			}
 
-			if ( 0 < $last_id ) {
-				usleep( 100 );
-			}
-
 			$last_id = end( $post_ids );
 			$post_in = implode( ',', $post_ids );
 
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$revision_ids = array_map( 'intval', $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'revision' AND post_parent IN ({$post_in})" ) );
 			$ids_in       = implode( ',', array_merge( $post_ids, $revision_ids ) );
-			$tt_ids       = [];
 
 			if ( ! empty( $taxonomies ) ) {
 				$tax_in = implode( ',', array_fill( 0, count( $taxonomies ), '%s' ) );
@@ -155,7 +150,6 @@ class JSONScrubber {
 
 				foreach ( $rows as $row ) {
 					$tt_id                             = (int) $row->term_taxonomy_id;
-					$tt_ids[]                          = $tt_id;
 					$terms[ $row->taxonomy ][ $tt_id ] = $tt_id;
 				}
 			}
@@ -168,10 +162,7 @@ class JSONScrubber {
 				$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ({$ids_in})" ),
 			];
 
-			if ( ! empty( $tt_ids ) ) {
-				$results[] = $wpdb->query( "DELETE FROM {$wpdb->term_relationships} WHERE object_id IN ({$ids_in}) AND term_taxonomy_id IN (" . implode( ',', $tt_ids ) . ')' );
-			}
-
+			$results[] = $wpdb->query( "DELETE tr FROM {$wpdb->term_relationships} tr INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id WHERE tr.object_id IN ({$ids_in}) AND tt.taxonomy <> 'link_category'" );
 			$results[] = $wpdb->query( "DELETE FROM {$wpdb->posts} WHERE ID IN ({$ids_in})" );
 			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
 
