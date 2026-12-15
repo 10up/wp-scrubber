@@ -37,6 +37,12 @@ class HelpersTest extends TestCase {
 		);
 		$wpdb->shouldReceive( 'prepare' )->andReturn( 'SELECT' );
 		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+		$wpdb->shouldReceive( 'get_var' )->andReturn( '0' );
+
+		$progress = Mockery::mock();
+		$progress->shouldReceive( 'tick' );
+		$progress->shouldReceive( 'finish' );
+		WP_Mock::userFunction( 'WP_CLI\\Utils\\make_progress_bar' )->andReturn( $progress );
 
 		scrub_users( [], [], null, $replace_tables );
 
@@ -105,7 +111,7 @@ class HelpersTest extends TestCase {
 		WP_Mock::userFunction( 'update_site_option' )->never();
 		WP_Mock::userFunction( 'delete_site_option' )->never();
 		$wpdb->shouldReceive( 'update' )->once()->with( 'wp_sitemeta', [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
-		$wpdb->shouldReceive( 'delete' )->once()->with( 'wp_sitemeta', [ 'meta_key' => 'network_admin_hash' ] );
+		$wpdb->shouldReceive( 'query' )->once()->with( "DELETE FROM wp_sitemeta WHERE meta_key IN ('network_admin_hash','new_admin_email')" );
 		$wpdb->shouldReceive( 'query' )->once()->with( 'TRUNCATE TABLE wp_registration_log' );
 		$wpdb->shouldReceive( 'query' )->once()->with( 'TRUNCATE TABLE wp_signups' );
 		$wpdb->shouldReceive( 'get_col' )->once()->with( 'SELECT blog_id FROM wp_blogs' )->andReturn( [ '1', '2' ] );

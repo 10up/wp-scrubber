@@ -227,7 +227,7 @@ function scrub_sensitive_data() {
 	}
 
 	$wpdb->update( $wpdb->sitemeta, [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
-	$wpdb->delete( $wpdb->sitemeta, [ 'meta_key' => 'network_admin_hash' ] );
+	$wpdb->query( "DELETE FROM {$wpdb->sitemeta} WHERE meta_key IN ('network_admin_hash','new_admin_email')" );
 	$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
 	$wpdb->query( "TRUNCATE TABLE {$wpdb->signups}" );
 
