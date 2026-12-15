@@ -1,11 +1,16 @@
 <?php
 /**
  * PHPUnit tests for the TenUpWPScrubber\Command class.
+ *
+ * @package TenUpWPScrubber
  */
 
 use TenUpWPScrubber\Command;
 use WP_Mock\Tools\TestCase;
 
+/**
+ * Tests for the Command class.
+ */
 class CommandTest extends TestCase {
 
 	/**

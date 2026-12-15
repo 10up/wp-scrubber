@@ -63,11 +63,11 @@ function wp_scrubber_apply_filters( $hook_name, $value, ...$args ) {
 /**
  * Logging helper function
  *
- * @param mixed    $message Message to log
- * @param callable $logger Logging function
+ * @param mixed         $message Message to log
+ * @param callable|null $logger Logging function
  */
 function log( $message, $logger = null ) {
-	if ( ! empty( $logger ) && is_callable( $logger ) ) {
+	if ( is_callable( $logger ) ) {
 		$logger( $message );
 	}
 }
