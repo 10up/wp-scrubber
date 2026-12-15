@@ -202,9 +202,9 @@ class HelpersTest extends TestCase {
 
 		$plan = get_default_plan( [ 'users' ], [ '10up.com' ] );
 
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users LIMIT 1000 OFFSET 0', 'ARRAY_A' );
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users LIMIT 1000 OFFSET 1000', 'ARRAY_A' );
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users LIMIT 1000 OFFSET 2000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 0 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 1000 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 1001 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
 
 		$this->assertSame(
 			[

@@ -154,10 +154,10 @@ function scrub_comments( $logger = null, $replace_tables = true ) {
 function get_user_batches( $table ) {
 	global $wpdb;
 
-	$offset = 0;
+	$last_id = 0;
 
 	while ( true ) {
-		$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_email FROM {$table} LIMIT 1000 OFFSET %d", $offset ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_email FROM {$table} WHERE ID > %d ORDER BY ID LIMIT 1000", $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		if ( empty( $users ) ) {
 			return;
@@ -165,7 +165,7 @@ function get_user_batches( $table ) {
 
 		yield $users;
 
-		$offset += 1000;
+		$last_id = (int) end( $users )['ID'];
 	}
 }
 
