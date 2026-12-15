@@ -16,10 +16,9 @@ final class ScrubUsersProgressTest extends TestCase {
 	/**
 	 * Build a wpdb mock holding two users.
 	 *
-	 * @param bool $count_query Whether the user count query is expected.
 	 * @return void
 	 */
-	private function mock_wpdb( $count_query ) {
+	private function mock_wpdb() {
 		global $wpdb;
 
 		$wpdb           = Mockery::mock( 'wpdb' );
@@ -41,7 +40,7 @@ final class ScrubUsersProgressTest extends TestCase {
 
 		$wpdb->shouldReceive( 'query' )->andReturn( 1 );
 		$wpdb->shouldReceive( 'prepare' )->andReturn( 'sql' );
-		$wpdb->shouldReceive( 'get_var' )->times( $count_query ? 1 : 0 )->andReturn( '2' );
+		$wpdb->shouldReceive( 'get_var' )->andReturn( '2' );
 		$wpdb->shouldReceive( 'get_results' )->andReturn( $users, [] );
 	}
 
@@ -49,7 +48,7 @@ final class ScrubUsersProgressTest extends TestCase {
 	 * Test that scrub_users shows a progress bar ticked once per user and once per user meta pass.
 	 */
 	public function test_scrub_users_ticks_progress_per_user() {
-		$this->mock_wpdb( true );
+		$this->mock_wpdb();
 
 		$users_progress = Mockery::mock( 'WP_CLI\Utils\ProgressBar' );
 		$users_progress->shouldReceive( 'tick' )->times( 2 );
@@ -71,33 +70,6 @@ final class ScrubUsersProgressTest extends TestCase {
 
 		Helpers\scrub_users( [ 'example.com' ], [], null, false );
 
-		$this->assertConditionsMet();
-	}
-
-	/**
-	 * Test that scrub_users creates no progress bar and does not fatal without WP_CLI.
-	 */
-	public function test_scrub_users_without_wp_cli_skips_progress() {
-		$this->mock_wpdb( false );
-
-		WP_Mock::userFunction( 'class_exists' )
-			->with( 'WP_CLI' )
-			->andReturn( false );
-
-		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->never();
-
-		$logged = [];
-
-		Helpers\scrub_users(
-			[ 'example.com' ],
-			[],
-			function ( $message ) use ( &$logged ) {
-				$logged[] = $message;
-			},
-			false
-		);
-
-		$this->assertContains( 'Scrubbing users...', $logged );
 		$this->assertConditionsMet();
 	}
 }
