@@ -614,11 +614,16 @@ function get_all_post_ids_of_post_type( $post_type ) {
 function get_all_revision_ids_from_post_ids( $post_ids ) {
 	global $wpdb;
 
-	$post_ids   = array_map( 'intval', $post_ids );
+	$post_ids = array_map( 'intval', $post_ids );
+
+	if ( empty( $post_ids ) ) {
+		return [];
+	}
+
 	$ids_string = implode( ',', $post_ids );
 
-	$query = "SELECT *
-		FROM wp_posts
+	$query = "SELECT ID
+		FROM {$wpdb->posts}
 		WHERE post_type = 'revision'
 		AND post_parent IN ({$ids_string});";
 
