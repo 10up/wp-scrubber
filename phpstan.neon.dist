@@ -1,0 +1,10 @@
+parameters:
+	level: 5
+	paths:
+		- includes/
+		- plugin.php
+	scanFiles:
+		- vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
+		- vendor/wp-cli/wp-cli/php/utils.php
+	ignoreErrors:
+		- '#Constant WP_CONTENT_DIR not found#'

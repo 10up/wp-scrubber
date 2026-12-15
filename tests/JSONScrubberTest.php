@@ -350,7 +350,7 @@ final class JSONScrubberTest extends TestCase {
 		$config   = json_decode( json_encode( $_config ) );
 		$scrubber = new TestScrubber( $config, false );
 
-		$wpdb = Mockery::mock( 'WPDB' );
+		$wpdb         = Mockery::mock( 'WPDB' );
 		$wpdb->prefix = 'wp_1_';
 
 		$wpdb->shouldReceive( 'query' )
