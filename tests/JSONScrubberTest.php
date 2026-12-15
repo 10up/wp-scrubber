@@ -170,9 +170,9 @@ final class JSONScrubberTest extends TestCase {
 
 		$this->assertNull( $scrubber->scrub_post_types() );
 
-		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'test_cpt', 0 )->once();
-		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'test_cpt', 1000 )->once();
-		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'test_cpt', 1001 )->once();
+		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'wp_posts', 'test_cpt', 0 )->once();
+		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'wp_posts', 'test_cpt', 1000 )->once();
+		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'wp_posts', 'test_cpt', 1001 )->once();
 
 		$deletes = preg_grep( '/^DELETE FROM wp_posts /', $queries->getArrayCopy() );
 
@@ -321,7 +321,10 @@ final class JSONScrubberTest extends TestCase {
 		$wpdb->term_taxonomy      = 'wp_term_taxonomy';
 
 		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
-			function ( $query ) {
+			function ( $query, ...$args ) {
+				foreach ( array_slice( $args, 0, substr_count( $query, '%i' ) ) as $table ) {
+					$query = preg_replace( '/%i/', $table, $query, 1 );
+				}
 				return $query;
 			}
 		);
@@ -520,7 +523,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'prepare' )
 			->once()
-			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', '%api\\_key%' )
+			->with( 'SELECT option_name FROM %i WHERE option_name LIKE %s', 'wp_options', '%api\\_key%' )
 			->andReturns( 'prepared' );
 
 		$wpdb->shouldReceive( 'get_col' )
@@ -568,7 +571,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'prepare' )
 			->once()
-			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', 'my\\_%\\_key' )
+			->with( 'SELECT option_name FROM %i WHERE option_name LIKE %s', 'wp_options', 'my\\_%\\_key' )
 			->andReturns( 'prepared' );
 
 		$wpdb->shouldReceive( 'get_col' )->once()->with( 'prepared' )->andReturns( [ 'my_a_key' ] );
@@ -914,7 +917,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'prepare' )
 			->once()
-			->with( 'SELECT option_value FROM wp_options WHERE option_name = %s', 'test_option' )
+			->with( 'SELECT option_value FROM %i WHERE option_name = %s', 'wp_options', 'test_option' )
 			->andReturns( 'prepared' );
 
 		$wpdb->shouldReceive( 'get_var' )
@@ -1191,7 +1194,7 @@ final class JSONScrubberTest extends TestCase {
 		$wpdb->shouldReceive( 'prepare' )
 			->andReturnUsing(
 				function ( $query, ...$args ) {
-					return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+					return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
 				}
 			);
 
@@ -1384,7 +1387,7 @@ final class JSONScrubberTest extends TestCase {
 		$wpdb->shouldReceive( 'prepare' )
 			->andReturnUsing(
 				function ( $query, ...$args ) {
-					return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+					return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
 				}
 			);
 
@@ -1446,7 +1449,7 @@ final class JSONScrubberTest extends TestCase {
 		$wpdb->shouldReceive( 'prepare' )
 			->andReturnUsing(
 				function ( $query, ...$args ) {
-					return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+					return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
 				}
 			);
 

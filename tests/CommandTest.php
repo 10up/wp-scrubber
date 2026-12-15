@@ -86,6 +86,45 @@ class CommandTest extends TestCase {
 	}
 
 	/**
+	 * Test that a config file that is not a JSON object stops the command.
+	 */
+	public function test_from_config_stops_when_config_is_not_a_json_object() {
+		if ( ! defined( 'WP_CONTENT_DIR' ) ) {
+			define( 'WP_CONTENT_DIR', sys_get_temp_dir() );
+		}
+
+		$file = 'wp-scrubber-test-' . uniqid() . '.json';
+		file_put_contents( WP_CONTENT_DIR . '/' . $file, 'not json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+
+		WP_Mock::userFunction( 'path_is_absolute' )->andReturn( false );
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+
+		$logger = new WP_CLI\Loggers\Execution();
+		WP_CLI::set_logger( $logger );
+
+		$capture_exit = new ReflectionProperty( WP_CLI::class, 'capture_exit' );
+		$capture_exit->setAccessible( true );
+		$capture_exit->setValue( null, true );
+
+		$command = new Command();
+		$method  = $this->getInaccessibleMethod( $command, 'load_config' );
+
+		try {
+			$method->invokeArgs( $command, [ [ 'config' => $file ] ] );
+			$this->fail( 'The command did not stop.' );
+		} catch ( WP_CLI\ExitException $e ) {
+			$this->assertStringContainsString( 'Config file is not a JSON object', $logger->stderr );
+		} finally {
+			$capture_exit->setValue( null, false );
+			unlink( WP_CONTENT_DIR . '/' . $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		}
+	}
+
+	/**
 	 * Test that using a config runs the default scrub before the config rules.
 	 */
 	public function test_config_runs_default_scrub_before_config_rules() {
@@ -117,6 +156,7 @@ class CommandTest extends TestCase {
 		$wpdb->comments    = 'wp_comments';
 		$wpdb->commentmeta = 'wp_commentmeta';
 
+		$wpdb->shouldReceive( 'get_var' )->andReturn( '0' );
 		$wpdb->shouldReceive( 'prepare' )->andReturn( '' );
 		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
 		$wpdb->shouldReceive( 'query' )->andReturnUsing(
@@ -143,6 +183,8 @@ class CommandTest extends TestCase {
 			->willReturnCallback(
 				function () use ( &$calls ) {
 					$calls[] = 'config';
+
+					return [];
 				}
 			);
 
@@ -343,7 +385,7 @@ class CommandTest extends TestCase {
 
 		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
 			function ( $query, ...$args ) {
-				return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+				return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
 			}
 		);
 		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(

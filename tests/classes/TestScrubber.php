@@ -25,7 +25,7 @@ class TestScrubber extends JSONScrubber {
 	 *
 	 * @param string $option_name Option name.
 	 */
-	protected function warn_unreadable_objects( string $option_name ) {
+	protected function warn_unreadable_objects( string $option_name ): void {
 		self::$warned[] = $option_name;
 	}
 
@@ -39,7 +39,7 @@ class TestScrubber extends JSONScrubber {
 	 * @param string $object_type Object type.
 	 * @return bool|\WP_Error
 	 */
-	protected function scrub_object_by_type( int $object_id, object $object_config, string $object_type ) {
+	protected function scrub_object_by_type( int $object_id, object $object_config, string $object_type ): bool|\WP_Error {
 		return true;
 	}
 }

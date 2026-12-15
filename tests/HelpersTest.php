@@ -153,7 +153,7 @@ class HelpersTest extends TestCase {
 
 		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
 			function ( $query, ...$args ) {
-				return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+				return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
 			}
 		);
 		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
@@ -667,7 +667,7 @@ class HelpersTest extends TestCase {
 				'display_name'        => 'Grata Cumpton',
 			],
 			[ 'ID' => 1 ]
-		);
+		)->andReturn( 1 );
 
 		WP_Mock::onFilter( 'wp_scrubber_scrubbed_password' )->with( false )->reply( 'hash' );
 
@@ -677,10 +677,10 @@ class HelpersTest extends TestCase {
 
 		scrub_users( [], [], null, false );
 
-		$sql = 'UPDATE wp_usermeta_temp SET meta_value=%s WHERE meta_key=%s AND user_id=%d';
-		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Grata', 'first_name', 1 );
-		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Cumpton', 'last_name', 1 );
-		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Grata', 'nickname', 1 );
+		$sql = 'UPDATE %i SET meta_value=%s WHERE meta_key=%s AND user_id=%d';
+		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'wp_usermeta_temp', 'Grata', 'first_name', 1 );
+		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'wp_usermeta_temp', 'Cumpton', 'last_name', 1 );
+		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'wp_usermeta_temp', 'Grata', 'nickname', 1 );
 		$this->assertConditionsMet();
 	}
 
@@ -697,7 +697,7 @@ class HelpersTest extends TestCase {
 			->with( Mockery::pattern( "/^SELECT ID\\s+FROM wp_2_posts\\s+WHERE post_type = 'revision'\\s+AND post_parent IN \\(1,2\\);$/" ) )
 			->andReturn( [ '3' ] );
 
-		$this->assertSame( [ '3' ], get_all_revision_ids_from_post_ids( [ 1, 2 ] ) );
+		$this->assertSame( [ 3 ], get_all_revision_ids_from_post_ids( [ 1, 2 ] ) );
 	}
 
 	/**

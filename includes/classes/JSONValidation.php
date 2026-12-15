@@ -16,23 +16,23 @@ class JSONValidation {
 	/**
 	 * The JSON config.
 	 *
-	 * @var object
+	 * @var \stdClass
 	 */
-	protected $config;
+	protected \stdClass $config;
 
 	/**
 	 * Validation errors.
 	 *
-	 * @var array
+	 * @var string[]
 	 */
-	protected $errors = [];
+	protected array $errors = [];
 
 	/**
 	 * Constructor.
 	 *
-	 * @param object $config JSON config.
+	 * @param \stdClass $config JSON config.
 	 */
-	public function __construct( $config ) {
+	public function __construct( \stdClass $config ) {
 		$this->config = $config;
 
 		$this->validate_top_level_keys();
@@ -47,25 +47,25 @@ class JSONValidation {
 	/**
 	 * Get errors.
 	 *
-	 * @return array
+	 * @return string[]
 	 */
-	public function get_errors() {
+	public function get_errors(): array {
 		return $this->errors;
 	}
 
 	/**
 	 * Validate the top-level keys.
 	 */
-	protected function validate_top_level_keys() {
+	protected function validate_top_level_keys(): void {
 		$this->validate_keys( $this->config, [ 'post_types', 'taxonomies', 'user_data', 'options', 'custom_tables', 'truncate_tables' ], 'Invalid configuration' );
 	}
 
 	/**
 	 * Add an error for each key that is not allowed.
 	 *
-	 * @param object $obj_config The configuration object.
-	 * @param array  $allowed    Allowed keys.
-	 * @param string $label      The error prefix.
+	 * @param object   $obj_config The configuration object.
+	 * @param string[] $allowed    Allowed keys.
+	 * @param string   $label      The error prefix.
 	 *
 	 * @return void
 	 */
@@ -78,24 +78,26 @@ class JSONValidation {
 	/**
 	 * Validate user data configuration.
 	 */
-	protected function validate_user_config() {
+	protected function validate_user_config(): void {
 		if ( empty( $this->config->user_data ) ) {
 			return;
 		}
 
-		if ( ! is_object( $this->config->user_data ) ) {
+		$user_data = $this->config->user_data;
+
+		if ( ! $user_data instanceof \stdClass ) {
 			$this->errors[] = 'Invalid user_data configuration - Must be an object.';
 
 		} else {
-			$this->validate_keys( $this->config->user_data, [ 'fields', 'meta_fields' ], 'Invalid user_data configuration' );
-			$this->validate_object_config( $this->config->user_data, 'user_data' );
+			$this->validate_keys( $user_data, [ 'fields', 'meta_fields' ], 'Invalid user_data configuration' );
+			$this->validate_object_config( $user_data, 'user_data' );
 		}
 	}
 
 	/**
 	 * Validate post types configuration.
 	 */
-	protected function validate_post_types_config() {
+	protected function validate_post_types_config(): void {
 		if ( empty( $this->config->post_types ) ) {
 			return;
 		}
@@ -106,7 +108,7 @@ class JSONValidation {
 		}
 
 		foreach ( $this->config->post_types as $post_type ) {
-			if ( ! is_object( $post_type ) ) {
+			if ( ! $post_type instanceof \stdClass ) {
 				$this->errors[] = 'Invalid post_type configuration - Must be an object.';
 
 			} else {
@@ -135,7 +137,7 @@ class JSONValidation {
 	/**
 	 * Validate taxonomies configuration.
 	 */
-	protected function validate_taxonomies_config() {
+	protected function validate_taxonomies_config(): void {
 		if ( empty( $this->config->taxonomies ) ) {
 			return;
 		}
@@ -146,7 +148,7 @@ class JSONValidation {
 		}
 
 		foreach ( $this->config->taxonomies as $taxonomy ) {
-			if ( ! is_object( $taxonomy ) ) {
+			if ( ! $taxonomy instanceof \stdClass ) {
 				$this->errors[] = 'Invalid taxonomy configuration - Must be an object.';
 
 			} else {
@@ -163,7 +165,7 @@ class JSONValidation {
 	/**
 	 * Validate options configuration.
 	 */
-	protected function validate_options_config() {
+	protected function validate_options_config(): void {
 		if ( empty( $this->config->options ) ) {
 			return;
 		}
@@ -174,7 +176,7 @@ class JSONValidation {
 		}
 
 		foreach ( $this->config->options as $option ) {
-			if ( ! is_object( $option ) ) {
+			if ( ! $option instanceof \stdClass ) {
 				$this->errors[] = 'Invalid option configuration - Must be an object.';
 
 			} elseif ( isset( $option->action ) && 'clear_fields' === $option->action ) {
@@ -209,7 +211,7 @@ class JSONValidation {
 	/**
 	 * Validate custom tables configuration.
 	 */
-	protected function validate_custom_tables_config() {
+	protected function validate_custom_tables_config(): void {
 		if ( empty( $this->config->custom_tables ) ) {
 			return;
 
@@ -221,7 +223,7 @@ class JSONValidation {
 		}
 
 		foreach ( $this->config->custom_tables as $custom_table ) {
-			if ( ! is_object( $custom_table ) ) {
+			if ( ! $custom_table instanceof \stdClass ) {
 				$this->errors[] = 'Invalid custom_table configuration - Must be an object.';
 
 			} else {
@@ -242,7 +244,7 @@ class JSONValidation {
 	/**
 	 * Validate truncate configuration.
 	 */
-	protected function validate_truncate_config() {
+	protected function validate_truncate_config(): void {
 		if ( empty( $this->config->truncate_tables ) ) {
 			return;
 		}
@@ -262,12 +264,12 @@ class JSONValidation {
 	/**
 	 * Validate the object configuration.
 	 *
-	 * @param object $obj_config The object configuration object.
-	 * @param string $parent     The parent object name.
+	 * @param \stdClass $obj_config The object configuration object.
+	 * @param string    $parent     The parent object name.
 	 *
 	 * @return void
 	 */
-	protected function validate_object_config( object $obj_config, string $parent ): void { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames
+	protected function validate_object_config( \stdClass $obj_config, string $parent ): void { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames
 
 		if ( ! empty( $obj_config->fields ) ) {
 			if ( ! is_array( $obj_config->fields ) ) {
@@ -306,12 +308,18 @@ class JSONValidation {
 	/**
 	 * Validate the field configuration.
 	 *
-	 * @param object $field   The field configuration object.
+	 * @param mixed  $field   The field configuration object.
 	 * @param string $parent  The parent field name.
 	 *
 	 * @return void
 	 */
-	protected function validate_field_config( object $field, string $parent ): void { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames
+	protected function validate_field_config( mixed $field, string $parent ): void { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames
+
+		if ( ! $field instanceof \stdClass ) {
+			$this->errors[] = sprintf( 'Invalid %s configuration - Must be an object.', $parent );
+			return;
+		}
+
 		$this->validate_keys( $field, [ 'name', 'action', 'value', 'faker_type' ], sprintf( 'Invalid %s configuration', $parent ) );
 
 		if ( empty( $field->name ) ) {

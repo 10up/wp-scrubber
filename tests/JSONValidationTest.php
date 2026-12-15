@@ -938,6 +938,27 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
+	 * Test case for validating a field that is not an object.
+	 */
+	public function test_validate_field_config_not_an_object() {
+		$_config = [
+			'post_types' => [
+				[
+					'name'   => 'post',
+					'fields' => [ 'post_title' ],
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+		$errors    = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid post_type field configuration - Must be an object.', $errors[0] );
+	}
+
+	/**
 	 * Validate a config array and return the errors.
 	 *
 	 * @param array $config Config.

@@ -12,37 +12,26 @@ namespace TenUpWPScrubber\Helpers;
  *
  * @return int
  */
-function get_database_size() {
+function get_database_size(): int {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	$database_name = $wpdb->dbname;
-
-	$result = $wpdb->get_results(
-		$wpdb->prepare(
-			"SELECT table_schema AS 'Database',
-			SUM(data_length + index_length) / 1024 / 1024 AS 'Size (MB)'
-			FROM information_schema.TABLES
-			WHERE table_schema = %s
-			GROUP BY table_schema;",
-			$database_name
-		)
+	$size = $wpdb->get_var(
+		'SELECT SUM(data_length + index_length) / 1024 / 1024
+		FROM information_schema.TABLES
+		WHERE table_schema = DATABASE()'
 	);
 
-	if ( ! empty( $result ) ) {
-		// Round to an integer.
-		return intval( $result[0]->{'Size (MB)'} );
-	}
-
-	return 0;
+	return intval( $size );
 }
 
 /**
  * Logging helper function
  *
- * @param mixed         $message Message to log
+ * @param string        $message Message to log
  * @param callable|null $logger Logging function
  */
-function log( $message, $logger = null ) {
+function log( string $message, ?callable $logger = null ): void {
 	if ( is_callable( $logger ) ) {
 		$logger( $message );
 	}
@@ -95,10 +84,10 @@ const NETWORK_TABLES_TRUNCATE = [ 'registration_log', 'signups' ];
 /**
  * Quote a list of fixed names for a SQL IN clause.
  *
- * @param array $names Names.
+ * @param string[] $names Names.
  * @return string
  */
-function sql_in( $names ) {
+function sql_in( array $names ): string {
 	return "'" . implode( "','", $names ) . "'";
 }
 
@@ -107,13 +96,14 @@ function sql_in( $names ) {
  *
  * Remove any comment data from the database.
  *
- * @param callable $logger Logging function
- * @param boolean  $replace_tables  Replace tables with temp ones
+ * @param callable|null $logger         Logging function
+ * @param boolean       $replace_tables Replace tables with temp ones
  */
-function scrub_comments( $logger = null, $replace_tables = true ) {
+function scrub_comments( ?callable $logger = null, bool $replace_tables = true ): void {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	$tables = array_map( fn( $table ) => $wpdb->$table, COMMENT_TABLES );
+	$tables = array_map( fn( string $table ): string => $wpdb->$table, COMMENT_TABLES );
 
 	// Drop tables if they exist.
 	log( "Scrubbing comments on {$wpdb->comments}...", $logger );
@@ -149,15 +139,17 @@ function scrub_comments( $logger = null, $replace_tables = true ) {
  * Read users in batches of 1,000.
  *
  * @param string $table Users table name.
- * @return \Generator Batches of users with ID, user_login and user_email.
+ * @return \Generator<int, non-empty-list<array{ID: numeric-string, user_login: string, user_email: string}>> Batches of users with ID, user_login and user_email.
  */
-function get_user_batches( $table ) {
+function get_user_batches( string $table ): \Generator {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$last_id = 0;
 
 	while ( true ) {
-		$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_email FROM {$table} WHERE ID > %d ORDER BY ID LIMIT 1000", $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		/** @var list<array{ID: numeric-string, user_login: string, user_email: string}>|null $users */
+		$users = $wpdb->get_results( (string) $wpdb->prepare( 'SELECT ID, user_login, user_email FROM %i WHERE ID > %d ORDER BY ID LIMIT 1000', $table, $last_id ), 'ARRAY_A' );
 
 		if ( empty( $users ) ) {
 			return;
@@ -172,13 +164,14 @@ function get_user_batches( $table ) {
 /**
  * Scrub WordPress Users
  *
- * @param array    $allowed_domains Allowed email domains
- * @param array    $allowed_emails  Allowed email addresses
- * @param callable $logger Logging function
- * @param boolean  $replace_tables  Replace user tables with temp ones
+ * @param string[]      $allowed_domains Allowed email domains
+ * @param string[]      $allowed_emails  Allowed email addresses
+ * @param callable|null $logger          Logging function
+ * @param boolean       $replace_tables  Replace user tables with temp ones
  * @return void
  */
-function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = null, $replace_tables = true ) {
+function scrub_users( array $allowed_domains = [], array $allowed_emails = [], ?callable $logger = null, bool $replace_tables = true ): void {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	// Drop tables if they exist.
@@ -240,8 +233,9 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 
 		foreach ( USER_META_REPLACE as $meta_key => $dummy_field ) {
 			$wpdb->query(
-				$wpdb->prepare(
-					"UPDATE {$wpdb->usermeta}_temp SET meta_value=%s WHERE meta_key=%s AND user_id=%d",
+				(string) $wpdb->prepare(
+					'UPDATE %i SET meta_value=%s WHERE meta_key=%s AND user_id=%d',
+					$wpdb->usermeta . '_temp',
 					$dummy_user[ $dummy_field ],
 					$meta_key,
 					$user_id
@@ -274,6 +268,7 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
  * @return void
  */
 function scrub_sensitive_data() {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	if ( ! is_multisite() ) {
@@ -282,7 +277,7 @@ function scrub_sensitive_data() {
 	}
 
 	foreach ( ADMIN_EMAILS_REPLACE as $meta_key => $value ) {
-		$wpdb->update( $wpdb->sitemeta, [ 'meta_value' => $value ], [ 'meta_key' => $meta_key ] );
+		$wpdb->update( (string) $wpdb->sitemeta, [ 'meta_value' => $value ], [ 'meta_key' => $meta_key ] );
 	}
 
 	$wpdb->query( "DELETE FROM {$wpdb->sitemeta} WHERE meta_key IN (" . sql_in( NETWORK_META_DELETE ) . ')' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
@@ -291,8 +286,8 @@ function scrub_sensitive_data() {
 		$wpdb->query( "TRUNCATE TABLE {$wpdb->$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
-	foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
-		switch_to_blog( $blog_id );
+	foreach ( array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) as $blog_id ) {
+		switch_to_blog( (int) $blog_id );
 		scrub_site_options();
 		restore_current_blog();
 	}
@@ -304,6 +299,7 @@ function scrub_sensitive_data() {
  * @return void
  */
 function scrub_site_options() {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	foreach ( ADMIN_EMAILS_REPLACE as $option_name => $value ) {
@@ -316,11 +312,11 @@ function scrub_site_options() {
 /**
  * Get the new column values of a scrubbed user.
  *
- * @param array  $dummy_user User array from dummy user csv.
- * @param string $password   Hashed password.
- * @return array Values keyed by column of the users table.
+ * @param array{username: string, first_name: string, last_name: string, email: string} $dummy_user User array from dummy user csv.
+ * @param string                                                                        $password   Hashed password.
+ * @return array<string, string> Values keyed by column of the users table.
  */
-function get_scrubbed_user_data( $dummy_user, $password ) {
+function get_scrubbed_user_data( array $dummy_user, string $password ): array {
 	return [
 		'user_pass'           => $password,
 		'user_email'          => $dummy_user['email'],
@@ -335,13 +331,15 @@ function get_scrubbed_user_data( $dummy_user, $password ) {
 /**
  * Scrub the user data
  *
- * @param array $user User array from wpdb query.
- * @param array $dummy_user User array from dummy user csv.
- * @param array $allowed_domains Allowed email domains
- * @param array $allowed_emails  Allowed email addresses
+ * @param array{ID: string, user_login: string, user_email: string}                     $user            User array from wpdb query.
+ * @param array{username: string, first_name: string, last_name: string, email: string} $dummy_user      User array from dummy user csv.
+ * @param string[]                                                                      $allowed_domains Allowed email domains
+ * @param string[]                                                                      $allowed_emails  Allowed email addresses
+ * @return int|bool
  */
-function scrub_user( $user, $dummy_user, $allowed_domains = [], $allowed_emails = [] ) {
+function scrub_user( array $user, array $dummy_user, array $allowed_domains = [], array $allowed_emails = [] ): int|bool {
 
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	if ( ! should_scrub_user( $user, $allowed_domains, $allowed_emails ) ) {
@@ -349,10 +347,11 @@ function scrub_user( $user, $dummy_user, $allowed_domains = [], $allowed_emails 
 	}
 
 	/**
-	 * Allow site owners to define their own user password ruleset.
-	 * Otherwise, use the WordPress generated password.
-	 * wp_generate_password() could potentially have performance
-	 * issues on sites with a large user base.
+	 * Filters the hashed password given to scrubbed users.
+	 *
+	 * Return false to hash a password from wp_generate_password(), which can be slow on sites with many users.
+	 *
+	 * @param string|false $password Hashed password, or false to generate one.
 	 */
 	$password = apply_filters( 'wp_scrubber_scrubbed_password', false );
 	if ( false === $password ) {
@@ -365,16 +364,20 @@ function scrub_user( $user, $dummy_user, $allowed_domains = [], $allowed_emails 
 /**
  * Add conditions to check whether a user should be scrubbed or not.
  *
- * @param array $user User array from wpdb query.
- * @param array $allowed_domains Allowed email domains
- * @param array $allowed_emails  Allowed email addresses
+ * @param array{user_login: string, user_email: string} $user            User array from wpdb query.
+ * @param string[]                                      $allowed_domains Allowed email domains
+ * @param string[]                                      $allowed_emails  Allowed email addresses
  * @return boolean
  */
-function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] ) {
+function should_scrub_user( array $user, array $allowed_domains = [], array $allowed_emails = [] ): bool {
 
 	$scrub = true;
 
-	// Check if the user is part of list of allowed email domains.
+	/**
+	 * Filters the email domains whose users are not scrubbed.
+	 *
+	 * @param string[] $allowed_domains Allowed email domains.
+	 */
 	$allowed_email_domains = apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains );
 
 	foreach ( $allowed_email_domains as $domain ) {
@@ -383,7 +386,11 @@ function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] )
 		}
 	}
 
-	// Check if the user has been specifically allowed.
+	/**
+	 * Filters the email addresses whose users are not scrubbed.
+	 *
+	 * @param string[] $allowed_emails Allowed email addresses.
+	 */
 	$allowed_emails = apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails );
 	foreach ( $allowed_emails as $email ) {
 		if ( $user['user_email'] === $email ) {
@@ -391,6 +398,12 @@ function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] )
 		}
 	}
 
+	/**
+	 * Filters whether a user is scrubbed.
+	 *
+	 * @param bool                                          $scrub Whether to scrub the user.
+	 * @param array{user_login: string, user_email: string} $user  User row.
+	 */
 	return apply_filters( 'wp_scrubber_should_scrub_user', $scrub, $user );
 }
 
@@ -401,9 +414,9 @@ function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] )
  * @param string         $name   Column, meta key, option name or "*".
  * @param string         $action Action the scrub would take.
  * @param int|false|null $rows Number of rows the scrub would touch, false when the count failed, or null when the rule cannot be checked.
- * @return array
+ * @return array{table: string, name: string, action: string, rows: int|'error'|'not checked'}
  */
-function get_plan_row( $table, $name, $action, $rows ) {
+function get_plan_row( string $table, string $name, string $action, int|false|null $rows ): array {
 	return [
 		'table'  => $table,
 		'name'   => $name,
@@ -423,7 +436,8 @@ function get_plan_row( $table, $name, $action, $rows ) {
  * @param string $where Optional SQL condition.
  * @return int|false Row count, or false when the query failed.
  */
-function count_rows( $table, $where = '' ) {
+function count_rows( string $table, string $where = '' ): int|false {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$where = '' === $where ? '' : " WHERE {$where}";
@@ -435,21 +449,22 @@ function count_rows( $table, $where = '' ) {
 /**
  * Build one report row per name, counting the rows where a column holds that name.
  *
- * @param string $table  Table name.
- * @param string $column Column that holds the name.
- * @param array  $names  Meta keys or option names.
- * @param string $action Action the scrub would take.
- * @param string $where  Optional SQL condition every counted row must also match.
- * @return array
+ * @param string   $table  Table name.
+ * @param string   $column Column that holds the name.
+ * @param string[] $names  Meta keys or option names.
+ * @param string   $action Action the scrub would take.
+ * @param string   $where  Optional SQL condition every counted row must also match.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}>
  */
-function get_plan_rows( $table, $column, $names, $action, $where = '' ) {
+function get_plan_rows( string $table, string $column, array $names, string $action, string $where = '' ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$plan  = [];
 	$where = '' === $where ? '' : " AND {$where}";
 
 	foreach ( $names as $name ) {
-		$plan[] = get_plan_row( $table, $name, $action, count_rows( $table, $wpdb->prepare( "{$column} = %s", $name ) . $where ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$plan[] = get_plan_row( $table, $name, $action, count_rows( $table, (string) $wpdb->prepare( '%i = %s', $column, $name ) . $where ) );
 	}
 
 	return $plan;
@@ -458,14 +473,16 @@ function get_plan_rows( $table, $column, $names, $action, $where = '' ) {
 /**
  * Get what the default scrub would change, without changing anything.
  *
- * @param array $modes           Areas to scrub.
- * @param array $allowed_domains Allowed email domains.
- * @param array $allowed_emails  Allowed email addresses.
- * @param bool  $verify          Count only the rows that still hold unscrubbed data.
- * @param mixed $user_data       The config user_data rules. On verify, the columns and meta keys they write are not checked here.
- * @return array Report rows.
+ * @param string[]    $modes           Areas to scrub.
+ * @param string[]    $allowed_domains Allowed email domains.
+ * @param string[]    $allowed_emails  Allowed email addresses.
+ * @param bool        $verify          Count only the rows that still hold unscrubbed data.
+ * @param object|null $user_data       The config user_data rules. On verify, the columns and meta keys they write are not checked here.
+ * @phpstan-param object{fields?: list<object{name: string}>, meta_fields?: list<object{name: string}>}|null $user_data
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], $verify = false, $user_data = null ) {
+function get_default_plan( array $modes, array $allowed_domains = [], array $allowed_emails = [], bool $verify = false, ?object $user_data = null ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$plan = [];
@@ -512,10 +529,11 @@ function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], 
 /**
  * Count the replaced user meta rows of existing users whose value is not the dummy value the scrub writes, reading 1,000 rows at a time.
  *
- * @param array $skip Meta keys not to check.
- * @return array Report rows.
+ * @param string[] $skip Meta keys not to check.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_user_meta_replace_check( $skip = [] ) {
+function get_user_meta_replace_check( array $skip = [] ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$dummy_users = get_dummy_users();
@@ -526,13 +544,14 @@ function get_user_meta_replace_check( $skip = [] ) {
 		$last_id = 0;
 
 		while ( true ) {
-			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT umeta_id, user_id, meta_value FROM {$wpdb->usermeta} WHERE meta_key = %s AND user_id IN (SELECT ID FROM {$wpdb->users}) AND umeta_id > %d ORDER BY umeta_id LIMIT 1000", $meta_key, $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			/** @var list<array{umeta_id: numeric-string, user_id: numeric-string, meta_value: string|null}>|null $rows */
+			$rows = $wpdb->get_results( (string) $wpdb->prepare( 'SELECT umeta_id, user_id, meta_value FROM %i WHERE meta_key = %s AND user_id IN (SELECT ID FROM %i) AND umeta_id > %d ORDER BY umeta_id LIMIT 1000', $wpdb->usermeta, $meta_key, $wpdb->users, $last_id ), 'ARRAY_A' );
 
 			if ( empty( $rows ) ) {
 				break;
 			}
 
-			$count  += count( array_filter( $rows, fn( $row ) => $dummy_users[ $row['user_id'] % 1000 ][ $dummy_field ] !== $row['meta_value'] ) );
+			$count  += count( array_filter( $rows, fn( array $row ): bool => $dummy_users[ $row['user_id'] % 1000 ][ $dummy_field ] !== $row['meta_value'] ) );
 			$last_id = (int) end( $rows )['umeta_id'];
 		}
 
@@ -549,15 +568,16 @@ function get_user_meta_replace_check( $skip = [] ) {
  * @param string $column Column that holds the option name or meta key.
  * @param string $value  Column that holds the value.
  * @param bool   $verify Count only the rows that do not hold the replacement yet.
- * @return array Report rows.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_admin_emails_plan( $table, $column, $value, $verify ) {
+function get_admin_emails_plan( string $table, string $column, string $value, bool $verify ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$plan = [];
 
 	foreach ( ADMIN_EMAILS_REPLACE as $name => $replacement ) {
-		$plan = array_merge( $plan, get_plan_rows( $table, $column, [ $name ], 'replace', $verify ? $wpdb->prepare( "{$value} <> %s", $replacement ) : '' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$plan = array_merge( $plan, get_plan_rows( $table, $column, [ $name ], 'replace', $verify ? (string) $wpdb->prepare( '%i <> %s', $value, $replacement ) : '' ) );
 	}
 
 	return $plan;
@@ -567,9 +587,10 @@ function get_admin_emails_plan( $table, $column, $value, $verify ) {
  * Get what scrub_sensitive_data() would change, without changing anything.
  *
  * @param bool $verify Count only the rows that still hold unscrubbed data.
- * @return array Report rows.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_sensitive_data_plan( $verify = false ) {
+function get_sensitive_data_plan( bool $verify = false ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	if ( ! is_multisite() ) {
@@ -577,16 +598,16 @@ function get_sensitive_data_plan( $verify = false ) {
 	}
 
 	$plan = array_merge(
-		get_admin_emails_plan( $wpdb->sitemeta, 'meta_key', 'meta_value', $verify ),
-		get_plan_rows( $wpdb->sitemeta, 'meta_key', NETWORK_META_DELETE, 'delete' )
+		get_admin_emails_plan( (string) $wpdb->sitemeta, 'meta_key', 'meta_value', $verify ),
+		get_plan_rows( (string) $wpdb->sitemeta, 'meta_key', NETWORK_META_DELETE, 'delete' )
 	);
 
 	foreach ( NETWORK_TABLES_TRUNCATE as $table ) {
-		$plan[] = get_plan_row( $wpdb->$table, '*', 'truncate', count_rows( $wpdb->$table ) );
+		$plan[] = get_plan_row( (string) $wpdb->$table, '*', 'truncate', count_rows( (string) $wpdb->$table ) );
 	}
 
-	foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
-		switch_to_blog( $blog_id );
+	foreach ( array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) as $blog_id ) {
+		switch_to_blog( (int) $blog_id );
 		$plan = array_merge( $plan, get_site_options_plan( $verify ) );
 		restore_current_blog();
 	}
@@ -598,9 +619,10 @@ function get_sensitive_data_plan( $verify = false ) {
  * Get what scrub_site_options() would change on the current site, without changing anything.
  *
  * @param bool $verify Count only the rows that still hold unscrubbed data.
- * @return array Report rows.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_site_options_plan( $verify = false ) {
+function get_site_options_plan( bool $verify = false ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	return array_merge(
@@ -612,23 +634,28 @@ function get_site_options_plan( $verify = false ) {
 /**
  * Get dummy users from csv file.
  *
- * @return array
+ * @return array<int, array{username: string, first_name: string, last_name: string, email: string}>
  */
-function get_dummy_users() {
+function get_dummy_users(): array {
+	/** @var array<int, array{username: string, first_name: string, last_name: string, email: string}> $users */
 	static $users = [];
 
 	if ( empty( $users ) ) {
 		// We use __DIR__ here because this file is loaded via Composer outside the context of plugin constants
 		$file = fopen( __DIR__ . '/data/users.csv', 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 
+		if ( false === $file ) {
+			return $users;
+		}
+
 		$line = fgetcsv( $file, null, ',', '"', '\\' );
 		while ( false !== $line ) {
 
 			$user = [
-				'username'   => $line[0],
-				'first_name' => $line[1],
-				'last_name'  => $line[2],
-				'email'      => $line[3],
+				'username'   => (string) $line[0],
+				'first_name' => (string) $line[1],
+				'last_name'  => (string) $line[2],
+				'email'      => (string) $line[3],
 			];
 
 			$users[] = $user;
@@ -645,16 +672,18 @@ function get_dummy_users() {
 /**
  * Retrieves an array of all user IDs from the database.
  *
- * @return array An array of user IDs.
+ * @return int[] An array of user IDs.
  */
-function get_all_user_ids() {
+function get_all_user_ids(): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$query = "SELECT ID
 		FROM {$wpdb->users}";
 
-	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	return $wpdb->get_col( $query );
+	$ids = $wpdb->get_col( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
@@ -662,27 +691,26 @@ function get_all_user_ids() {
  *
  * @param string $post_type The post type to retrieve post IDs for.
  *
- * @return array An array of post IDs.
+ * @return int[] An array of post IDs.
  */
-function get_all_post_ids_of_post_type( $post_type ) {
+function get_all_post_ids_of_post_type( string $post_type ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	$query = "SELECT ID
-		FROM {$wpdb->posts}
-		WHERE post_type = %s";
+	$ids = $wpdb->get_col( (string) $wpdb->prepare( 'SELECT ID FROM %i WHERE post_type = %s', $wpdb->posts, $post_type ) );
 
-	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	return $wpdb->get_col( $wpdb->prepare( $query, $post_type ) );
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
  * Retrieves an array of all revision IDs of a given post type.
  *
- * @param array $post_ids The post IDs to retrieve revision IDs for.
+ * @param int[] $post_ids The post IDs to retrieve revision IDs for.
  *
- * @return array An array of revision IDs.
+ * @return int[] An array of revision IDs.
  */
-function get_all_revision_ids_from_post_ids( $post_ids ) {
+function get_all_revision_ids_from_post_ids( array $post_ids ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$post_ids = array_map( 'intval', $post_ids );
@@ -698,8 +726,9 @@ function get_all_revision_ids_from_post_ids( $post_ids ) {
 		WHERE post_type = 'revision'
 		AND post_parent IN ({$ids_string});";
 
-	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	return $wpdb->get_col( $query );
+	$ids = $wpdb->get_col( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
@@ -707,17 +736,15 @@ function get_all_revision_ids_from_post_ids( $post_ids ) {
  *
  * @param string $taxonomy The taxonomy to retrieve term IDs for.
  *
- * @return array An array of term IDs.
+ * @return int[] An array of term IDs.
  */
-function get_all_term_ids_of_taxonomy( $taxonomy ) {
+function get_all_term_ids_of_taxonomy( string $taxonomy ): array {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	$query = "SELECT term_id
-		FROM {$wpdb->term_taxonomy}
-		WHERE taxonomy = %s";
+	$ids = $wpdb->get_col( (string) $wpdb->prepare( 'SELECT term_id FROM %i WHERE taxonomy = %s', $wpdb->term_taxonomy, $taxonomy ) );
 
-	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-	return $wpdb->get_col( $wpdb->prepare( $query, $taxonomy ) );
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
@@ -727,7 +754,7 @@ function get_all_term_ids_of_taxonomy( $taxonomy ) {
  *
  * @return mixed The generated fake data.
  */
-function get_fake_data( string $type ) {
+function get_fake_data( string $type ): mixed {
 	static $faker;
 
 	if ( ! $faker ) {

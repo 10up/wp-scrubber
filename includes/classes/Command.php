@@ -12,6 +12,9 @@ use WP_CLI_Command;
 
 /**
  * Register migration commands.
+ *
+ * @phpstan-import-type Config from JSONScrubber
+ * @phpstan-import-type PlanRow from JSONScrubber
  */
 class Command extends WP_CLI_Command {
 
@@ -19,13 +22,13 @@ class Command extends WP_CLI_Command {
 	/**
 	 * Run scrubbing functions.
 	 *
-	 * @param array $modes      Areas to scrub
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
-	 * @param bool  $verify     Report the rows that still hold unscrubbed data instead of scrubbing.
-	 * @return mixed
+	 * @param string[]                   $modes      Areas to scrub
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
+	 * @param bool                       $verify     Report the rows that still hold unscrubbed data instead of scrubbing.
+	 * @return void
 	 */
-	protected function scrub( $modes, $args, $assoc_args, $verify = false ) {
+	protected function scrub( array $modes, array $args, array $assoc_args, bool $verify = false ): void {
 		if ( ! defined( 'WP_IMPORTING' ) ) {
 			define( 'WP_IMPORTING', true );
 		}
@@ -34,6 +37,11 @@ class Command extends WP_CLI_Command {
 			define( 'WP_ADMIN', true );
 		}
 
+		/**
+		 * Filters the default arguments of the scrub commands.
+		 *
+		 * @param array<string, string|bool|null> $defaults Default arguments.
+		 */
 		$defaults = apply_filters(
 			'wp_scrubber_scrub_all_defaults',
 			array(
@@ -68,12 +76,12 @@ class Command extends WP_CLI_Command {
 
 		// Add additional email domains which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-domains'] ) ) {
-			$allowed_domains = array_merge( $allowed_domains, explode( ',', $assoc_args['allowed-domains'] ) );
+			$allowed_domains = array_merge( $allowed_domains, explode( ',', (string) $assoc_args['allowed-domains'] ) );
 		}
 
 		// Add user emails which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-emails'] ) ) {
-			$allowed_emails = array_merge( $allowed_emails, explode( ',', $assoc_args['allowed-emails'] ) );
+			$allowed_emails = array_merge( $allowed_emails, explode( ',', (string) $assoc_args['allowed-emails'] ) );
 		}
 
 		if ( $verify || ! empty( $assoc_args['dry-run'] ) ) {
@@ -84,10 +92,10 @@ class Command extends WP_CLI_Command {
 				$plan = array_merge( $plan, $this->from_config( $config, $assoc_args, $verify ) );
 			}
 
-			$this->report( $plan, $assoc_args['format'] );
+			$this->report( $plan, (string) $assoc_args['format'] );
 
 			if ( $verify ) {
-				$this->check( $plan, $assoc_args['format'] );
+				$this->check( $plan, (string) $assoc_args['format'] );
 			}
 
 			return;
@@ -95,12 +103,22 @@ class Command extends WP_CLI_Command {
 
 		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
 
-		// Check the environment. Do not allow
-		if ( 'production' === wp_get_environment_type() && ! apply_filters( 'wp_scrubber_allow_on_production', false ) ) {
+		/**
+		 * Filters whether the scrub commands can run on production.
+		 *
+		 * @param bool $allow Whether to allow scrubbing on production.
+		 */
+		$allow_on_production = apply_filters( 'wp_scrubber_allow_on_production', false );
+
+		if ( 'production' === wp_get_environment_type() && ! $allow_on_production ) {
 			WP_CLI::error( 'This command cannot be run on a production environment.' );
 		}
 
-		// Limit the plugin on sites with large database sizes.
+		/**
+		 * Filters the largest database size in MB that can be scrubbed.
+		 *
+		 * @param int $size_limit Database size limit in MB.
+		 */
 		$size_limit = apply_filters( 'wp_scrubber_db_size_limit', 2000 );
 		if ( $size_limit < Helpers\get_database_size() && empty( $assoc_args['ignore-size-limit'] ) ) {
 			WP_CLI::error( "This database is larger than {$size_limit}MB. Ignore this warning with `--ignore-size-limit`" );
@@ -137,11 +155,11 @@ class Command extends WP_CLI_Command {
 	/**
 	 * Build the confirmation message.
 	 *
-	 * @param array $modes      Areas to scrub.
-	 * @param bool  $use_config Whether config rules will run.
+	 * @param string[] $modes      Areas to scrub.
+	 * @param bool     $use_config Whether config rules will run.
 	 * @return string
 	 */
-	protected function get_confirm_message( $modes, $use_config ) {
+	protected function get_confirm_message( array $modes, bool $use_config ): string {
 		$targets = $modes;
 
 		if ( $use_config ) {
@@ -154,11 +172,12 @@ class Command extends WP_CLI_Command {
 	/**
 	 * Warn about administrators who will be scrubbed and lose their login.
 	 *
-	 * @param array $allowed_domains Allowed email domains.
-	 * @param array $allowed_emails  Allowed email addresses.
+	 * @param string[] $allowed_domains Allowed email domains.
+	 * @param string[] $allowed_emails  Allowed email addresses.
 	 * @return void
 	 */
-	protected function warn_about_scrubbed_admins( $allowed_domains, $allowed_emails ) {
+	protected function warn_about_scrubbed_admins( array $allowed_domains, array $allowed_emails ): void {
+		/** @var \WP_User[] $users */
 		$users = get_users( [ 'role' => 'administrator' ] );
 
 		if ( is_multisite() ) {
@@ -227,11 +246,11 @@ class Command extends WP_CLI_Command {
 	 * [--yes]
 	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	public function all( $args, $assoc_args ) {
+	public function all( array $args, array $assoc_args ): void {
 		$this->scrub( [ 'users', 'comments' ], $args, $assoc_args );
 	}
 
@@ -273,11 +292,11 @@ class Command extends WP_CLI_Command {
 	 * [--yes]
 	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	public function users( $args, $assoc_args ) {
+	public function users( array $args, array $assoc_args ): void {
 		$this->scrub( [ 'users' ], $args, $assoc_args );
 	}
 
@@ -313,11 +332,11 @@ class Command extends WP_CLI_Command {
 	 * [--yes]
 	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	public function comments( $args, $assoc_args ) {
+	public function comments( array $args, array $assoc_args ): void {
 		$this->scrub( [ 'comments' ], $args, $assoc_args );
 	}
 
@@ -354,11 +373,11 @@ class Command extends WP_CLI_Command {
 	 *     wp scrub verify
 	 *     wp scrub verify --format=json
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	public function verify( $args, $assoc_args ) {
+	public function verify( array $args, array $assoc_args ): void {
 		$this->scrub( [ 'users', 'comments' ], $args, $assoc_args, true );
 	}
 
@@ -366,10 +385,11 @@ class Command extends WP_CLI_Command {
 	 * Exit with an error when any report row has rows left or could not be counted.
 	 *
 	 * @param array  $plan   Report rows.
+	 * @phpstan-param list<PlanRow> $plan
 	 * @param string $format Output format.
 	 */
-	protected function check( $plan, $format ) {
-		$failed = array_unique( array_column( array_filter( $plan, fn( $row ) => 'error' === $row['rows'] ), 'table' ) );
+	protected function check( array $plan, string $format ): void {
+		$failed = array_unique( array_column( array_filter( $plan, fn( array $row ): bool => 'error' === $row['rows'] ), 'table' ) );
 
 		if ( ! empty( $failed ) ) {
 			WP_CLI::error( 'Could not check ' . implode( ', ', $failed ) . '. The table or a column in the config may not exist.' );
@@ -389,10 +409,10 @@ class Command extends WP_CLI_Command {
 	/**
 	 * Get the path to the JSON config file.
 	 *
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param array<string, string|bool|null> $assoc_args Associative arguments passed to the command.
 	 * @return string
 	 */
-	protected function get_config_path( $assoc_args ) {
+	protected function get_config_path( array $assoc_args ): string {
 		$config_file = 'wp-scrubber.json';
 
 		if ( isset( $assoc_args['config'] ) ) {
@@ -413,10 +433,11 @@ class Command extends WP_CLI_Command {
 	/**
 	 * Load and validate the JSON config file.
 	 *
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param array<string, string|bool|null> $assoc_args Associative arguments passed to the command.
 	 * @return object
+	 * @phpstan-return Config
 	 */
-	protected function load_config( $assoc_args ) {
+	protected function load_config( array $assoc_args ): object {
 		$config_path = $this->get_config_path( $assoc_args );
 
 		if ( ! file_exists( $config_path ) ) {
@@ -427,8 +448,12 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( 'File is not readable: ' . $config_path );
 		}
 
-		$config_json   = file_get_contents( $config_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		$config        = json_decode( $config_json );
+		$config = json_decode( (string) file_get_contents( $config_path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+
+		if ( ! $config instanceof \stdClass ) {
+			WP_CLI::error( 'Config file is not a JSON object: ' . $config_path );
+		}
+
 		$validation    = new JSONValidation( $config );
 		$config_errors = $validation->get_errors();
 
@@ -439,18 +464,21 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( 'Errors found in config file. Please correct them and try again.' );
 		}
 
+		/** @var Config $config */
 		return $config;
 	}
 
 	/**
 	 * Run the scrubbing rules from a loaded config.
 	 *
-	 * @param object $config     Config object.
-	 * @param array  $assoc_args Associative arguments passed to the command.
-	 * @param bool   $verify     Count only the rows that still hold unscrubbed data.
-	 * @return array Dry run report rows.
+	 * @param object                          $config     Config object.
+	 * @phpstan-param Config $config
+	 * @param array<string, string|bool|null> $assoc_args Associative arguments passed to the command.
+	 * @param bool                            $verify     Count only the rows that still hold unscrubbed data.
+	 * @return list<PlanRow> Dry run report rows.
 	 */
-	protected function from_config( $config, $assoc_args, $verify = false ) {
+	protected function from_config( object $config, array $assoc_args, bool $verify = false ): array {
+		/** @var \wpdb $wpdb */
 		global $wpdb;
 
 		$show_errors = empty( $assoc_args['ignore-db-errors'] );
@@ -459,8 +487,8 @@ class Command extends WP_CLI_Command {
 
 		if ( is_multisite() ) {
 			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
-			foreach ( $blog_ids as $blog_id ) {
-				switch_to_blog( $blog_id );
+			foreach ( array_filter( $blog_ids, 'is_numeric' ) as $blog_id ) {
+				switch_to_blog( (int) $blog_id );
 
 				if ( ! $dry_run ) {
 					WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
@@ -489,12 +517,13 @@ class Command extends WP_CLI_Command {
 	 * Scrub config.
 	 *
 	 * @param object $config      Config object.
+	 * @phpstan-param Config $config
 	 * @param bool   $show_errors Show errors.
 	 * @param bool   $dry_run     Count the rows each rule would change instead of changing them.
 	 * @param bool   $verify      Count only the rows that still hold unscrubbed data.
-	 * @return array Dry run report rows.
+	 * @return list<PlanRow> Dry run report rows.
 	 */
-	protected function scrub_config( $config, $show_errors, $dry_run = false, $verify = false ) {
+	protected function scrub_config( object $config, bool $show_errors, bool $dry_run = false, bool $verify = false ): array {
 		$scrubber = new JSONScrubber( $config, $show_errors, $dry_run, $verify );
 		$scrubber->scrub_users();
 		$scrubber->scrub_post_types();
@@ -510,9 +539,10 @@ class Command extends WP_CLI_Command {
 	 * Print the dry run report.
 	 *
 	 * @param array  $plan   Report rows.
+	 * @phpstan-param list<PlanRow> $plan
 	 * @param string $format Output format.
 	 */
-	protected function report( $plan, $format ) {
+	protected function report( array $plan, string $format ): void {
 		\WP_CLI\Utils\format_items( $format, $plan, [ 'table', 'name', 'action', 'rows' ] );
 	}
 }
