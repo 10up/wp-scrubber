@@ -489,7 +489,7 @@ class CommandTest extends TestCase {
 	}
 
 	/**
-	 * Test that verify checks the dummy login instead of the email when a config user_data rule writes the email.
+	 * Test that verify lists users as not checked when a config user_data rule writes the email.
 	 */
 	public function test_verify_skips_default_check_overwritten_by_config() {
 		$this->mock_verify(
@@ -497,10 +497,9 @@ class CommandTest extends TestCase {
 			'',
 			[
 				[
-					'ID'            => '2',
-					'user_login'    => \TenUpWPScrubber\Helpers\get_dummy_users()[2]['username'],
-					'user_nicename' => 'jane',
-					'user_email'    => 'random@example.org',
+					'ID'         => '2',
+					'user_login' => 'jane',
+					'user_email' => 'random@example.org',
 				],
 			]
 		);

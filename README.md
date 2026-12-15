@@ -86,7 +86,7 @@ wp site list --field=url | xargs -n1 -I % wp --url=% scrub verify
 It takes the same `--allowed-domains`, `--allowed-emails`, `--config` and `--ignore-config` options as `wp scrub all`. Use the same values as the scrub, or users kept by the scrub are reported as left.
 
 What counts as left:
- * Users: users the scrub does not keep (allowed domains and emails) whose email is not the dummy email the scrub writes for their ID. When a config `user_data` rule writes `user_email`, the dummy `user_login` is checked instead, then `user_nicename`. When the config writes all three, users are listed as `not checked`.
+ * Users: users the scrub does not keep (allowed domains and emails) whose email is not the dummy email the scrub writes for their ID. When the config changes `user_email`, verify cannot tell allowed users from other users, so the users row shows `not checked`.
  * User meta `first_name`, `last_name` and `nickname`: rows of existing users that do not hold the dummy value the scrub writes for their user.
  * Emptied user meta: rows that are not empty. Replaced `admin_email` options and network meta: rows that are not `admin@example.com`.
  * Deleted meta keys and options, `remove` meta fields and options (including `%` patterns), post types with `delete`, emptied tables and `truncate_tables`: rows that still exist.

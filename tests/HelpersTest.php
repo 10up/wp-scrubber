@@ -207,9 +207,9 @@ class HelpersTest extends TestCase {
 
 		$plan = get_default_plan( [ 'users' ], [ '10up.com' ] );
 
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_nicename, user_email FROM wp_users WHERE ID > 0 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_nicename, user_email FROM wp_users WHERE ID > 1000 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_nicename, user_email FROM wp_users WHERE ID > 1001 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 0 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 1000 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 1001 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
 
 		$this->assertSame(
 			[
@@ -389,7 +389,7 @@ class HelpersTest extends TestCase {
 
 		$this->assertSame(
 			[
-				[ 'wp_users', 'user_login', 'replace', 1 ],
+				[ 'wp_users', 'user_email', 'replace', 'not checked' ],
 				[ 'wp_usermeta', 'session_tokens', 'clear', 0 ],
 				[ 'wp_usermeta', '_application_passwords', 'delete', 0 ],
 				[ 'wp_usermeta', 'community-events-location', 'delete', 0 ],
@@ -410,45 +410,40 @@ class HelpersTest extends TestCase {
 	 */
 	public function users_check_provider() {
 		return [
-			'no override'               => [ [], [ 'wp_users', 'user_email', 'replace', 2 ] ],
-			'email'                     => [ [ 'user_email' ], [ 'wp_users', 'user_login', 'replace', 1 ] ],
-			'email and login'           => [ [ 'user_email', 'user_login' ], [ 'wp_users', 'user_nicename', 'replace', 2 ] ],
-			'email, login and nicename' => [ [ 'user_email', 'user_login', 'user_nicename' ], [ 'wp_users', 'user_email', 'replace', 'not checked' ] ],
+			'no override'    => [ [], [ 'wp_users', 'user_email', 'replace', 2 ] ],
+			'other column'   => [ [ 'display_name' ], [ 'wp_users', 'user_email', 'replace', 2 ] ],
+			'email override' => [ [ 'user_email' ], [ 'wp_users', 'user_email', 'replace', 'not checked' ] ],
 		];
 	}
 
 	/**
-	 * Test that verify checks the first users column the config does not override, and keeps allowed users.
+	 * Test that verify checks user_email and keeps allowed users, unless the config overrides user_email.
 	 *
 	 * @dataProvider users_check_provider
 	 *
 	 * @param array $fields   Users columns the config overrides.
 	 * @param array $expected Users row verify reports.
 	 */
-	public function test_get_default_plan_verify_checks_users_column_config_keeps( $fields, $expected ) {
+	public function test_get_default_plan_verify_users_check_with_config( $fields, $expected ) {
 		global $wpdb;
 
 		$this->mock_plan_wpdb( [] );
 
-		$dummy = get_dummy_users();
 		$users = [
 			[
-				'ID'            => '2',
-				'user_login'    => $dummy[2]['username'],
-				'user_nicename' => 'jane',
-				'user_email'    => 'jane@gmail.com',
+				'ID'         => '2',
+				'user_login' => 'jane',
+				'user_email' => 'jane@gmail.com',
 			],
 			[
-				'ID'            => '3',
-				'user_login'    => 'jreal',
-				'user_nicename' => 'jreal',
-				'user_email'    => 'jane.real@gmail.com',
+				'ID'         => '3',
+				'user_login' => 'jreal',
+				'user_email' => 'jane.real@gmail.com',
 			],
 			[
-				'ID'            => '4',
-				'user_login'    => 'staff',
-				'user_nicename' => 'staff',
-				'user_email'    => 'staff@10up.com',
+				'ID'         => '4',
+				'user_login' => 'staff',
+				'user_email' => 'staff@10up.com',
 			],
 		];
 
