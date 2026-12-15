@@ -203,7 +203,11 @@ class Command extends WP_CLI_Command {
 	protected function get_config_path( $assoc_args ) {
 		$config_file = 'wp-scrubber.json';
 
-		if ( ! empty( $assoc_args['config'] ) ) {
+		if ( isset( $assoc_args['config'] ) ) {
+			if ( ! is_string( $assoc_args['config'] ) || '' === trim( $assoc_args['config'] ) ) {
+				WP_CLI::error( 'The --config option needs a file path, for example --config=wp-scrubber.json.' );
+			}
+
 			$config_file = trim( $assoc_args['config'] );
 		}
 
