@@ -112,6 +112,11 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 
 	$offset   = 0;
 	$user_ids = [];
+	$progress = null;
+
+	if ( class_exists( 'WP_CLI' ) ) {
+		$progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing users', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->users}_temp" ) );
+	}
 
 	while ( true ) {
 		$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_email FROM {$wpdb->users}_temp LIMIT 1000 OFFSET %d", $offset ), 'ARRAY_A' );
@@ -126,9 +131,17 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 			$dummy_user = $dummy_users[ $user_id % 1000 ];
 
 			scrub_user( $user, $dummy_user, $allowed_domains, $allowed_emails );
+
+			if ( $progress ) {
+				$progress->tick();
+			}
 		}
 
 		$offset += 1000;
+	}
+
+	if ( $progress ) {
+		$progress->finish();
 	}
 
 	log( ' - Duplicating user meta table into temp table...', $logger );
@@ -141,6 +154,12 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 	$wpdb->query( "DELETE FROM {$wpdb->usermeta}_temp WHERE meta_key IN ('_application_passwords','community-events-location','_new_email')" );
 
 	$user_ids_count = count( $user_ids );
+	$meta_progress  = null;
+
+	if ( class_exists( 'WP_CLI' ) ) {
+		$meta_progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing user meta', $user_ids_count );
+	}
+
 	for ( $i = 0; $i < $user_ids_count; $i++ ) {
 		$user_id = $user_ids[ $i ];
 
@@ -169,6 +188,14 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 				$user_id
 			)
 		);
+
+		if ( $meta_progress ) {
+			$meta_progress->tick();
+		}
+	}
+
+	if ( $meta_progress ) {
+		$meta_progress->finish();
 	}
 
 	if ( $replace_tables ) {
