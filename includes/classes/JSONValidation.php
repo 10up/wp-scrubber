@@ -293,6 +293,11 @@ class JSONValidation {
 			return;
 		}
 
+		if ( ! in_array( $field->action, [ 'remove', 'replace', 'faker' ], true ) ) {
+			$this->errors[] = sprintf( 'Invalid %s configuration - Unknown action.', $parent );
+			return;
+		}
+
 		if ( 'replace' === $field->action && ! isset( $field->value ) ) {
 			$this->errors[] = sprintf( 'Invalid %s configuration - Missing replace value.', $parent );
 		}
