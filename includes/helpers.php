@@ -298,7 +298,7 @@ function get_dummy_users() {
 		// We use __DIR__ here because this file is loaded via Composer outside the context of plugin constants
 		$file = fopen( __DIR__ . '/data/users.csv', 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 
-		$line = fgetcsv( $file );
+		$line = fgetcsv( $file, null, ',', '"', '\\' );
 		while ( false !== $line ) {
 
 			$user = [
@@ -310,7 +310,7 @@ function get_dummy_users() {
 
 			$users[] = $user;
 
-			$line = fgetcsv( $file );
+			$line = fgetcsv( $file, null, ',', '"', '\\' );
 		}
 
 		fclose( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
