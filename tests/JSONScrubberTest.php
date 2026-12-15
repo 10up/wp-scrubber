@@ -145,7 +145,7 @@ final class JSONScrubberTest extends TestCase {
 				'DELETE FROM wp_commentmeta WHERE comment_id IN (SELECT comment_ID FROM wp_comments WHERE comment_post_ID IN (123,124,125))',
 				'DELETE FROM wp_comments WHERE comment_post_ID IN (123,124,125)',
 				'DELETE FROM wp_postmeta WHERE post_id IN (123,124,125)',
-				'DELETE FROM wp_term_relationships WHERE object_id IN (123,124,125) AND term_taxonomy_id IN (7)',
+				"DELETE tr FROM wp_term_relationships tr INNER JOIN wp_term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id WHERE tr.object_id IN (123,124,125) AND tt.taxonomy <> 'link_category'",
 				'DELETE FROM wp_posts WHERE ID IN (123,124,125)',
 				"UPDATE wp_term_taxonomy tt SET tt.count = (SELECT COUNT(*) FROM wp_term_relationships tr INNER JOIN wp_posts p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_status = 'publish' AND p.post_type IN (%s)) + (SELECT COUNT(*) FROM wp_term_relationships tr INNER JOIN wp_posts p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_type = 'attachment' AND ( p.post_status = 'publish' OR ( p.post_status = 'inherit' AND p.post_parent > 0 AND ( SELECT p2.post_status FROM wp_posts p2 WHERE p2.ID = p.post_parent ) = 'publish' ) )) WHERE tt.term_taxonomy_id IN (7)",
 			],

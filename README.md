@@ -7,6 +7,9 @@
 ## Installation
 
 1. Clone or download the plugin files into your WordPress plugins directory.
+   ```
+   wp plugin install https://github.com/10up/wp-scrubber/archive/refs/heads/develop.zip --activate
+   ```
    1. Note: If on WordPress VIP, the plugin should be added to the `/client-mu-plugins` directory.
 2. Activate the plugin through the WordPress admin interface or via WP-CLI.
 3. Set the `WP_ENVIRONMENT_TYPE` to `local` or `staging`.
@@ -26,6 +29,8 @@ When creating an export for local development, best practice is to export a scru
  * Copy production into a lower environment (staging, develop, preprod, etc...)
  * Scrub the data on the lower environment with the `wp scrub all` command.
  * Export the scrubbed database.
+
+The commands ask for confirmation before changing anything, because a scrub cannot be undone. If administrators will be scrubbed, their logins are listed in a warning first. Pass `--yes` to skip the prompt. Scripts and CI must pass `--yes`, for example `wp scrub all --yes`.
 
 Note: On WordPress VIP, scrubbing commands will occur automatically when copying from production to a lower environment.
 
@@ -69,6 +74,8 @@ wp cache flush --network
    * ex: `wp scrub all --allowed-emails=user1@example.com,user2@example.com`
  * `--ignore-size-limit` - Ignore the database size limit.
    * ex: `wp scrub all --ignore-size-limit
+ * `--yes` - Skip the confirmation prompt.
+   * ex: `wp scrub all --yes`
  * `--config=<file>` - Path to the JSON config file. A relative path is relative to `wp-content/`. An absolute path is used as is.
    * ex: `wp scrub all --config=/path/to/rules.json`
  * `--ignore-config` - Do not use the `wp-scrubber.json` file in `wp-content/`.
@@ -112,6 +119,8 @@ WP Scrubber also includes the option to configure scrubbing rules using a JSON c
 To use the JSON configuration, create a `wp-scrubber.json` file in the `wp-content` directory of your WordPress installation. The plugin will automatically detect and use this file for scrubbing rules.
 When the plugin uses a config file, it first runs the default user and comment scrub, then the config rules.
 
+Unknown keys are rejected at every level of the config, so a typo in a key is reported as an error.
+
 ### JSON Configuration Structure
 
 #### Post Types
@@ -138,8 +147,8 @@ Define which post types and their associated fields and meta fields to scrub.
 
 - `name`: The post type (e.g., post, page).
 - `action`: Set to `delete` to delete every post of this type. A rule with `delete` cannot also have `fields` or `meta_fields`.
-	- Deletes the posts, their revisions and autosaves, their post meta, their comments and comment meta, and their term relationships in the taxonomies registered for the post type, in batches of 1000.
-	- The post type and its taxonomies must be registered (their plugin active) when `wp scrub` runs. Otherwise the term relationships are kept and term counts are not updated, and the command prints a warning.
+	- Deletes the posts, their revisions and autosaves, their post meta, their comments and comment meta, and all their term relationships, in batches of 1000.
+	- The post type and its taxonomies should be registered (their plugin active) when `wp scrub` runs. Otherwise term counts for unregistered taxonomies are not recounted, and the command prints a warning.
 	- Runs raw SQL, like the rest of the scrubber. It fires no WordPress hooks, so plugins such as search sync or CRM integrations do not react, and it does not touch files.
 	- Attachments that belong to a deleted post are kept and become unattached. Other child posts are kept.
 	- `attachment` is rejected. Deleting media rows in SQL would leave the files behind, and deleting the files could reach a production bucket the copy shares.
