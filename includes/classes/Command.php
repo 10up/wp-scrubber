@@ -77,10 +77,11 @@ class Command extends WP_CLI_Command {
 		}
 
 		if ( $verify || ! empty( $assoc_args['dry-run'] ) ) {
-			$plan = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails, $verify );
+			$config = $use_config ? $this->load_config( $assoc_args ) : null;
+			$plan   = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails, $verify, $config->user_data ?? null );
 
-			if ( $use_config ) {
-				$plan = array_merge( $plan, $this->from_config( $this->load_config( $assoc_args ), $assoc_args, $verify ) );
+			if ( null !== $config ) {
+				$plan = array_merge( $plan, $this->from_config( $config, $assoc_args, $verify ) );
 			}
 
 			$this->report( $plan, $assoc_args['format'] );
@@ -323,7 +324,7 @@ class Command extends WP_CLI_Command {
 	/**
 	 * Check that a scrub left no unscrubbed data, with the same rules as `all`. Writes nothing.
 	 *
-	 * Lists every rule with the rows that still hold unscrubbed data. Exits with an error when any rule has rows left. Rules that write random values (faker) are listed as not checked.
+	 * Lists every rule with the rows that still hold unscrubbed data. Exits with an error when any rule has rows left or a count query fails. Rules that write random values (faker) are listed as not checked. On a multisite, comments are checked on the current site only; use --url for each site, as with the scrub.
 	 *
 	 * ## OPTIONS
 	 *
@@ -362,12 +363,18 @@ class Command extends WP_CLI_Command {
 	}
 
 	/**
-	 * Exit with an error when any report row has rows left.
+	 * Exit with an error when any report row has rows left or could not be counted.
 	 *
 	 * @param array  $plan   Report rows.
 	 * @param string $format Output format.
 	 */
 	protected function check( $plan, $format ) {
+		$failed = array_unique( array_column( array_filter( $plan, fn( $row ) => 'error' === $row['rows'] ), 'table' ) );
+
+		if ( ! empty( $failed ) ) {
+			WP_CLI::error( 'Could not check ' . implode( ', ', $failed ) . '. The table or a column in the config may not exist.' );
+		}
+
 		$remaining = array_sum( array_filter( array_column( $plan, 'rows' ), 'is_int' ) );
 
 		if ( 0 < $remaining ) {

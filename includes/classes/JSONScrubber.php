@@ -348,7 +348,8 @@ class JSONScrubber {
 					$rows += (int) $this->clear_option_fields( $option_name, $option->fields );
 
 				} elseif ( $this->dry_run ) {
-					$rows += $this->count_rows( $wpdb->options, $wpdb->prepare( 'option_name = %s', $option_name ), $option, 'remove' === $option->action ? '' : 'option_value' );
+					$count = $this->count_rows( $wpdb->options, $wpdb->prepare( 'option_name = %s', $option_name ), $option, 'remove' === $option->action ? '' : 'option_value' );
+					$rows  = false === $count || false === $rows ? false : $rows + $count;
 
 				} elseif ( 'remove' === $option->action ) {
 					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
@@ -598,7 +599,7 @@ class JSONScrubber {
 	 * @param string $where  SQL condition, or an empty string for every row.
 	 * @param object $rule   Field, column or option rule from the config.
 	 * @param string $column Column the rule writes, or an empty string when the rule deletes rows.
-	 * @return int
+	 * @return int|false Row count, or false when the query failed.
 	 */
 	protected function count_rows( string $table, string $where, object $rule, string $column = '' ) {
 		global $wpdb;
@@ -618,12 +619,12 @@ class JSONScrubber {
 	/**
 	 * Add a report row for a rule. On verify, a faker rule is not checked because its new value is random.
 	 *
-	 * @param string $table Table name.
-	 * @param string $name  Column, meta key or option name.
-	 * @param object $rule  Field, column or option rule from the config.
-	 * @param int    $rows  Row count.
+	 * @param string    $table Table name.
+	 * @param string    $name  Column, meta key or option name.
+	 * @param object    $rule  Field, column or option rule from the config.
+	 * @param int|false $rows  Row count, or false when the count failed.
 	 */
-	protected function add_plan_row( string $table, string $name, object $rule, int $rows ) {
+	protected function add_plan_row( string $table, string $name, object $rule, int|false $rows ) {
 		$this->plan[] = Helpers\get_plan_row( $table, $name, $rule->action, $this->verify && 'faker' === $rule->action ? null : $rows );
 	}
 

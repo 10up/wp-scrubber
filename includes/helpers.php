@@ -397,10 +397,10 @@ function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] )
 /**
  * Build one row of the dry run report.
  *
- * @param string   $table  Table name.
- * @param string   $name   Column, meta key, option name or "*".
- * @param string   $action Action the scrub would take.
- * @param int|null $rows Number of rows the scrub would touch, or null when the rule cannot be checked.
+ * @param string         $table  Table name.
+ * @param string         $name   Column, meta key, option name or "*".
+ * @param string         $action Action the scrub would take.
+ * @param int|false|null $rows Number of rows the scrub would touch, false when the count failed, or null when the rule cannot be checked.
  * @return array
  */
 function get_plan_row( $table, $name, $action, $rows ) {
@@ -408,7 +408,11 @@ function get_plan_row( $table, $name, $action, $rows ) {
 		'table'  => $table,
 		'name'   => $name,
 		'action' => $action,
-		'rows'   => null === $rows ? 'not checked' : (int) $rows,
+		'rows'   => match ( $rows ) {
+			null    => 'not checked',
+			false   => 'error',
+			default => (int) $rows,
+		},
 	];
 }
 
@@ -417,14 +421,15 @@ function get_plan_row( $table, $name, $action, $rows ) {
  *
  * @param string $table Table name.
  * @param string $where Optional SQL condition.
- * @return int
+ * @return int|false Row count, or false when the query failed.
  */
 function count_rows( $table, $where = '' ) {
 	global $wpdb;
 
 	$where = '' === $where ? '' : " WHERE {$where}";
+	$count = $wpdb->get_var( "SELECT COUNT(*) FROM {$table}{$where}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}{$where}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	return empty( $wpdb->last_error ) ? (int) $count : false;
 }
 
 /**
@@ -457,9 +462,10 @@ function get_plan_rows( $table, $column, $names, $action, $where = '' ) {
  * @param array $allowed_domains Allowed email domains.
  * @param array $allowed_emails  Allowed email addresses.
  * @param bool  $verify          Count only the rows that still hold unscrubbed data.
+ * @param mixed $user_data       The config user_data rules. On verify, the columns and meta keys they write are not checked here.
  * @return array Report rows.
  */
-function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], $verify = false ) {
+function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], $verify = false, $user_data = null ) {
 	global $wpdb;
 
 	$plan = [];
@@ -467,6 +473,8 @@ function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], 
 	if ( in_array( 'users', $modes, true ) ) {
 		$count       = 0;
 		$dummy_users = get_dummy_users();
+		$skip_fields = $verify ? array_column( $user_data->fields ?? [], 'name' ) : [];
+		$skip_meta   = $verify ? array_column( $user_data->meta_fields ?? [], 'name' ) : [];
 
 		foreach ( get_user_batches( $wpdb->users ) as $users ) {
 			foreach ( $users as $user ) {
@@ -476,7 +484,7 @@ function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], 
 			}
 		}
 
-		$columns = $verify ? [ 'user_email' ] : array_keys( get_scrubbed_user_data( $dummy_users[0], '' ) );
+		$columns = $verify ? array_diff( [ 'user_email' ], $skip_fields ) : array_keys( get_scrubbed_user_data( $dummy_users[0], '' ) );
 
 		foreach ( $columns as $column ) {
 			$plan[] = get_plan_row( $wpdb->users, $column, 'replace', $count );
@@ -484,9 +492,9 @@ function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], 
 
 		$plan = array_merge(
 			$plan,
-			get_plan_rows( $wpdb->usermeta, 'meta_key', USER_META_CLEAR, 'clear', $verify ? "meta_value <> ''" : '' ),
+			get_plan_rows( $wpdb->usermeta, 'meta_key', array_diff( USER_META_CLEAR, $skip_meta ), 'clear', $verify ? "meta_value <> ''" : '' ),
 			get_plan_rows( $wpdb->usermeta, 'meta_key', USER_META_DELETE, 'delete' ),
-			$verify ? get_user_meta_replace_check() : get_plan_rows( $wpdb->usermeta, 'meta_key', array_keys( USER_META_REPLACE ), 'replace' ),
+			$verify ? get_user_meta_replace_check( $skip_meta ) : get_plan_rows( $wpdb->usermeta, 'meta_key', array_keys( USER_META_REPLACE ), 'replace' ),
 			get_sensitive_data_plan( $verify )
 		);
 	}
@@ -501,19 +509,33 @@ function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], 
 }
 
 /**
- * Count the replaced user meta rows whose value is not the dummy value the scrub writes.
+ * Count the replaced user meta rows whose value is not the dummy value the scrub writes, reading 1,000 rows at a time.
  *
+ * @param array $skip Meta keys not to check.
  * @return array Report rows.
  */
-function get_user_meta_replace_check() {
+function get_user_meta_replace_check( $skip = [] ) {
 	global $wpdb;
 
 	$dummy_users = get_dummy_users();
 	$plan        = [];
 
-	foreach ( USER_META_REPLACE as $meta_key => $dummy_field ) {
-		$rows   = $wpdb->get_results( $wpdb->prepare( "SELECT user_id, meta_value FROM {$wpdb->usermeta} WHERE meta_key = %s", $meta_key ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$plan[] = get_plan_row( $wpdb->usermeta, $meta_key, 'replace', count( array_filter( $rows, fn( $row ) => $dummy_users[ $row['user_id'] % 1000 ][ $dummy_field ] !== $row['meta_value'] ) ) );
+	foreach ( array_diff_key( USER_META_REPLACE, array_flip( $skip ) ) as $meta_key => $dummy_field ) {
+		$count   = 0;
+		$last_id = 0;
+
+		while ( true ) {
+			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT umeta_id, user_id, meta_value FROM {$wpdb->usermeta} WHERE meta_key = %s AND umeta_id > %d ORDER BY umeta_id LIMIT 1000", $meta_key, $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+			if ( empty( $rows ) ) {
+				break;
+			}
+
+			$count  += count( array_filter( $rows, fn( $row ) => $dummy_users[ $row['user_id'] % 1000 ][ $dummy_field ] !== $row['meta_value'] ) );
+			$last_id = (int) end( $rows )['umeta_id'];
+		}
+
+		$plan[] = get_plan_row( $wpdb->usermeta, $meta_key, 'replace', $count );
 	}
 
 	return $plan;

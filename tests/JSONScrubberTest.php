@@ -1432,6 +1432,51 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that verify reports a failed count, such as a missing table or column, as an error.
+	 */
+	public function test_verify_plan_reports_failed_count_as_error() {
+		global $wpdb;
+
+		$config = json_decode( '{"options":[{"name":"api_key","action":"remove"}],"custom_tables":[{"name":"wp_acme_contacts","primary_key":"id","columns":[{"name":"emial","action":"remove"}]}],"truncate_tables":["wp_missing"]}' );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->prefix  = 'wp_2_';
+		$wpdb->options = 'wp_2_options';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->andReturnUsing(
+				function ( $query, ...$args ) {
+					return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_var' )
+			->andReturnUsing(
+				function ( $query ) use ( $wpdb ) {
+					$wpdb->last_error = str_contains( $query, 'wp_2_options' ) ? '' : 'Unknown column or table';
+
+					return $wpdb->last_error ? null : '0';
+				}
+			);
+
+		$wpdb->shouldNotReceive( 'update', 'delete', 'query', 'insert' );
+
+		$scrubber = new JSONScrubber( $config, true, false, true );
+		$scrubber->scrub_options();
+		$scrubber->scrub_custom_tables();
+		$scrubber->truncate_tables();
+
+		$this->assertSame(
+			[
+				[ 'wp_2_options', 'api_key', 'remove', 0 ],
+				[ 'wp_2_acme_contacts', 'emial', 'remove', 'error' ],
+				[ 'wp_2_missing', '*', 'truncate', 'error' ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
 	 * Test that get_plan is empty for an empty config.
 	 */
 	public function test_get_plan_no_config() {

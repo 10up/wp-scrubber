@@ -75,7 +75,13 @@ wp scrub verify
 wp scrub verify --format=json
 ```
 
-It lists each rule with the number of rows that still hold unscrubbed data. It exits with an error when any rule has rows left, and with success when all are 0. With `--format=json` the success message is left out, so the output stays valid JSON. It takes the same `--allowed-domains`, `--allowed-emails`, `--config` and `--ignore-config` options as `wp scrub all`. Use the same values as the scrub, or users kept by the scrub are reported as left.
+It lists each rule with the number of rows that still hold unscrubbed data. It exits with an error when any rule has rows left or a count query fails, for example because a table or column in the config does not exist, and with success when all are 0. With `--format=json` the success message is left out, so the output stays valid JSON. In the JSON, `rows` is a number, `"not checked"` or `"error"`.
+
+On a multisite, it checks comments on the current site only, like `wp scrub comments`. Run it with `--url` for each site, as with the scrub:
+
+```
+wp site list --field=url | xargs -n1 -I % wp --url=% scrub verify
+``` It takes the same `--allowed-domains`, `--allowed-emails`, `--config` and `--ignore-config` options as `wp scrub all`. Use the same values as the scrub, or users kept by the scrub are reported as left.
 
 What counts as left:
  * Users: users the scrub does not keep (allowed domains and emails) whose email is not the dummy email the scrub writes for their ID.
@@ -85,6 +91,7 @@ What counts as left:
  * `remove` fields and columns: rows that are not empty. `replace` fields, meta fields, columns and options: rows that do not hold the replacement value.
  * `clear_fields` options: options where a listed field is not empty.
  * `faker` rules write random values, so they cannot be checked and are listed as `not checked`.
+ * Users columns and user meta keys that a config `user_data` rule also writes are checked only against the config rule, because it runs after the default scrub.
 
 ## CLI Arguments
 

@@ -134,9 +134,10 @@ class HelpersTest extends TestCase {
 	 * Mock $wpdb for the dry run plan and count the rows each query asks for.
 	 *
 	 * @param array $counts Row count by query.
+	 * @param array $errors Queries that fail.
 	 * @return void
 	 */
-	private function mock_plan_wpdb( $counts ) {
+	private function mock_plan_wpdb( $counts, $errors = [] ) {
 		global $wpdb;
 
 		$wpdb                   = Mockery::mock( 'wpdb' );
@@ -156,8 +157,10 @@ class HelpersTest extends TestCase {
 			}
 		);
 		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
-			function ( $query ) use ( $counts ) {
-				return $counts[ $query ] ?? '0';
+			function ( $query ) use ( $counts, $errors, $wpdb ) {
+				$wpdb->last_error = in_array( $query, $errors, true ) ? "Table doesn't exist" : '';
+
+				return $wpdb->last_error ? null : $counts[ $query ] ?? '0';
 			}
 		);
 		$wpdb->shouldNotReceive( 'query', 'update', 'delete', 'insert' );
@@ -306,16 +309,19 @@ class HelpersTest extends TestCase {
 		$meta = [
 			'first_name' => [
 				[
+					'umeta_id'   => '1',
 					'user_id'    => '1',
 					'meta_value' => $dummy[1]['first_name'],
 				],
 				[
+					'umeta_id'   => '2',
 					'user_id'    => '2',
 					'meta_value' => 'Jane',
 				],
 			],
 			'nickname'   => [
 				[
+					'umeta_id'   => '3',
 					'user_id'    => '1002',
 					'meta_value' => $dummy[2]['first_name'],
 				],
@@ -325,7 +331,7 @@ class HelpersTest extends TestCase {
 		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
 			function ( $query ) use ( $users, $meta ) {
 				if ( preg_match( "/meta_key = '(\\w+)'/", $query, $match ) ) {
-					return $meta[ $match[1] ] ?? [];
+					return str_contains( $query, 'umeta_id > 0 ' ) ? $meta[ $match[1] ] ?? [] : [];
 				}
 
 				return str_contains( $query, 'ID > 0 ' ) ? $users : [];
@@ -350,6 +356,121 @@ class HelpersTest extends TestCase {
 				[ 'wp_options', 'adminhash', 'delete', 0 ],
 			],
 			array_map( 'array_values', get_default_plan( [ 'users' ], [ '10up.com' ], [], true ) )
+		);
+	}
+
+	/**
+	 * Test that verify leaves out the users columns and user meta keys that config user_data rules also write.
+	 */
+	public function test_get_default_plan_verify_skips_config_user_data() {
+		global $wpdb;
+
+		$this->mock_plan_wpdb( [] );
+
+		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
+			function ( $query ) {
+				if ( str_contains( $query, "meta_key = 'first_name'" ) || str_contains( $query, "meta_key = 'nickname'" ) ) {
+					$this->fail( 'A meta key the config writes must not be checked.' );
+				}
+
+				return str_contains( $query, 'ID > 0 ' ) ? [
+					[
+						'ID'         => '2',
+						'user_login' => 'jane',
+						'user_email' => 'jane@gmail.com',
+					],
+				] : [];
+			}
+		);
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$user_data = json_decode( '{"fields":[{"name":"user_email","action":"faker","faker_type":"email"},{"name":"display_name","action":"faker","faker_type":"name"}],"meta_fields":[{"name":"first_name","action":"replace","value":"Jane"},{"name":"nickname","action":"remove"},{"name":"description","action":"replace","value":"x"}]}' );
+
+		$this->assertSame(
+			[
+				[ 'wp_usermeta', 'session_tokens', 'clear', 0 ],
+				[ 'wp_usermeta', '_application_passwords', 'delete', 0 ],
+				[ 'wp_usermeta', 'community-events-location', 'delete', 0 ],
+				[ 'wp_usermeta', '_new_email', 'delete', 0 ],
+				[ 'wp_usermeta', 'last_name', 'replace', 0 ],
+				[ 'wp_options', 'admin_email', 'replace', 0 ],
+				[ 'wp_options', 'new_admin_email', 'delete', 0 ],
+				[ 'wp_options', 'adminhash', 'delete', 0 ],
+			],
+			array_map( 'array_values', get_default_plan( [ 'users' ], [], [], true, $user_data ) )
+		);
+	}
+
+	/**
+	 * Test that verify reads the replaced user meta 1,000 rows at a time, paged by umeta_id.
+	 */
+	public function test_get_default_plan_verify_reads_user_meta_in_batches() {
+		global $wpdb;
+
+		$this->mock_plan_wpdb( [] );
+
+		$dummy = get_dummy_users();
+		$batch = [];
+		for ( $i = 1; $i <= 1000; $i++ ) {
+			$batch[] = [
+				'umeta_id'   => (string) $i,
+				'user_id'    => (string) $i,
+				'meta_value' => 1 === $i ? 'Jane' : $dummy[ $i % 1000 ]['last_name'],
+			];
+		}
+
+		$queries = [];
+
+		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
+			function ( $query ) use ( $batch, &$queries ) {
+				if ( ! str_contains( $query, "meta_key = 'last_name'" ) ) {
+					return [];
+				}
+
+				$queries[] = $query;
+
+				if ( str_contains( $query, 'umeta_id > 0 ' ) ) {
+					return $batch;
+				}
+
+				return str_contains( $query, 'umeta_id > 1000 ' ) ? [
+					[
+						'umeta_id'   => '1500',
+						'user_id'    => '5',
+						'meta_value' => 'Smith',
+					],
+				] : [];
+			}
+		);
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$plan = array_map( 'array_values', get_default_plan( [ 'users' ], [], [], true ) );
+
+		$this->assertSame(
+			[
+				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND umeta_id > 0 ORDER BY umeta_id LIMIT 1000",
+				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND umeta_id > 1000 ORDER BY umeta_id LIMIT 1000",
+				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND umeta_id > 1500 ORDER BY umeta_id LIMIT 1000",
+			],
+			$queries
+		);
+		$this->assertContains( [ 'wp_usermeta', 'last_name', 'replace', 2 ], $plan );
+	}
+
+	/**
+	 * Test that a failed count query is reported as an error, not as 0.
+	 */
+	public function test_get_default_plan_reports_failed_count_as_error() {
+		$this->mock_plan_wpdb( [ 'SELECT COUNT(*) FROM wp_comments' => '2' ], [ 'SELECT COUNT(*) FROM wp_commentmeta' ] );
+
+		$this->assertSame(
+			[
+				[ 'wp_comments', '*', 'truncate', 2 ],
+				[ 'wp_commentmeta', '*', 'truncate', 'error' ],
+			],
+			array_map( 'array_values', get_default_plan( [ 'comments' ], [], [], true ) )
 		);
 	}
 

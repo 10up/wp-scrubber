@@ -327,9 +327,11 @@ class CommandTest extends TestCase {
 	 * Mock $wpdb for verify: no users or user meta, and the given count for every COUNT query.
 	 *
 	 * @param string $comments Rows left in the comments table.
+	 * @param string $failed   Query that fails.
+	 * @param array  $users    Users in the users table.
 	 * @return void
 	 */
-	private function mock_verify( $comments ) {
+	private function mock_verify( $comments, $failed = '', $users = [] ) {
 		global $wpdb;
 
 		$wpdb              = Mockery::mock( 'WPDB' );
@@ -344,9 +346,15 @@ class CommandTest extends TestCase {
 				return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
 			}
 		);
-		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
+			function ( $query ) use ( $users ) {
+				return str_contains( $query, 'ID > 0 ' ) ? $users : [];
+			}
+		);
 		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
-			function ( $query ) use ( $comments ) {
+			function ( $query ) use ( $comments, $failed, $wpdb ) {
+				$wpdb->last_error = $failed === $query ? "Table doesn't exist" : '';
+
 				return 'SELECT COUNT(*) FROM wp_comments' === $query ? $comments : '0';
 			}
 		);
@@ -444,6 +452,73 @@ class CommandTest extends TestCase {
 		$this->expectExceptionMessage( 'halt' );
 
 		$this->verify_command( $reported )->verify( [], [ 'ignore-config' => true ] );
+	}
+
+	/**
+	 * Test that verify exits with an error naming the table when a count query fails.
+	 */
+	public function test_verify_fails_when_a_count_fails() {
+		$this->mock_verify( '0', 'SELECT COUNT(*) FROM wp_commentmeta' );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'error' )
+			->once()
+			->with( 'Could not check wp_commentmeta. The table or a column in the config may not exist.' )
+			->andThrow( new RuntimeException( 'halt' ) );
+		$logger->shouldNotReceive( 'success' );
+		WP_CLI::set_logger( $logger );
+
+		$reported = null;
+
+		try {
+			$this->verify_command( $reported )->verify( [], [ 'ignore-config' => true ] );
+			$this->fail( 'verify must fail.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'halt', $e->getMessage() );
+		}
+
+		$this->assertContains(
+			[
+				'table'  => 'wp_commentmeta',
+				'name'   => '*',
+				'action' => 'truncate',
+				'rows'   => 'error',
+			],
+			$reported[0]
+		);
+	}
+
+	/**
+	 * Test that verify does not check the user email the default scrub writes when a config user_data rule writes it too.
+	 */
+	public function test_verify_skips_default_check_overwritten_by_config() {
+		$this->mock_verify(
+			'0',
+			'',
+			[
+				[
+					'ID'         => '2',
+					'user_login' => 'jane',
+					'user_email' => 'random@example.org',
+				],
+			]
+		);
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'success' )->once()->with( 'No unscrubbed data found.' );
+		$logger->shouldNotReceive( 'error' );
+		WP_CLI::set_logger( $logger );
+
+		$config = json_decode( '{"user_data":{"fields":[{"name":"user_email","action":"faker","faker_type":"email"}]}}' );
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'load_config', 'scrub_config', 'report' ] )
+			->getMock();
+
+		$command->expects( $this->once() )->method( 'load_config' )->willReturn( $config );
+		$command->expects( $this->once() )->method( 'scrub_config' )->willReturn( [] );
+
+		$command->verify( [], [ 'config' => 'wp-scrubber.json' ] );
 	}
 
 	/**
