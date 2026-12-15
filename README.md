@@ -35,6 +35,8 @@ Note: On WordPress VIP, scrubbing commands will occur automatically when copying
 
  * All exisiting passwords are replaced with a random password.
  * Email, user_login and display_name are replaced with dummy values.
+ * User meta `description` and `session_tokens` are emptied, and `_application_passwords`, `community-events-location` and `_new_email` are deleted.
+ * The `admin_email` option is set to `admin@example.com`, and `new_admin_email` and `adminhash` are deleted. On multisite this runs on every site, the network `admin_email` is replaced, `network_admin_hash` is deleted, and `registration_log` and `signups` are emptied.
 
 To only scrub users run the following command:
 

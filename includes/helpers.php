@@ -166,6 +166,7 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 
 	// Just truncate user description and session tokens.
 	$wpdb->query( "UPDATE {$wpdb->usermeta}_temp SET meta_value='' WHERE meta_key='description' OR meta_key='session_tokens'" );
+	$wpdb->query( "DELETE FROM {$wpdb->usermeta}_temp WHERE meta_key IN ('_application_passwords','community-events-location','_new_email')" );
 
 	$user_ids_count = count( $user_ids );
 	for ( $i = 0; $i < $user_ids_count; $i++ ) {
@@ -213,23 +214,29 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 }
 
 /**
- * Scrub sensitive Core user meta and options
+ * Scrub sensitive Core options
  *
  * @return void
  */
 function scrub_sensitive_data() {
 	global $wpdb;
 
-	$wpdb->query( "DELETE FROM {$wpdb->usermeta} WHERE meta_key IN ('_application_passwords','community-events-location','_new_email')" );
-	delete_site_option( 'network_admin_hash' );
-
 	if ( ! is_multisite() ) {
 		scrub_site_options();
 		return;
 	}
 
-	update_site_option( 'admin_email', 'admin@example.com' );
+	$wpdb->update(
+		$wpdb->sitemeta,
+		[ 'meta_value' => 'admin@example.com' ],
+		[
+			'meta_key' => 'admin_email',
+			'site_id'  => get_current_network_id(),
+		]
+	);
+	$wpdb->delete( $wpdb->sitemeta, [ 'meta_key' => 'network_admin_hash' ] );
 	$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
+	$wpdb->query( "TRUNCATE TABLE {$wpdb->signups}" );
 
 	foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
 		switch_to_blog( $blog_id );
@@ -244,9 +251,10 @@ function scrub_sensitive_data() {
  * @return void
  */
 function scrub_site_options() {
-	update_option( 'admin_email', 'admin@example.com' );
-	delete_option( 'new_admin_email' );
-	delete_option( 'adminhash' );
+	global $wpdb;
+
+	$wpdb->update( $wpdb->options, [ 'option_value' => 'admin@example.com' ], [ 'option_name' => 'admin_email' ] );
+	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name IN ('new_admin_email','adminhash')" );
 }
 
 /**
