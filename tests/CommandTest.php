@@ -63,6 +63,66 @@ class CommandTest extends TestCase {
 	}
 
 	/**
+	 * Test that using a config runs the default scrub before the config rules.
+	 */
+	public function test_config_runs_default_scrub_before_config_rules() {
+		$calls = [];
+
+		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
+			function ( $args, $defaults ) {
+				return array_merge( $defaults, $args );
+			}
+		);
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+		WP_Mock::userFunction( 'wp_get_environment_type' )->andReturn( 'local' );
+		WP_Mock::userFunction( 'wp_cache_flush' );
+
+		global $wpdb;
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->dbname      = 'test';
+		$wpdb->comments    = 'wp_comments';
+		$wpdb->commentmeta = 'wp_commentmeta';
+
+		$wpdb->shouldReceive( 'prepare' )->andReturn( '' );
+		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+		$wpdb->shouldReceive( 'query' )->andReturnUsing(
+			function () use ( &$calls ) {
+				$calls[] = 'comments';
+			}
+		);
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'load_config', 'from_config' ] )
+			->getMock();
+
+		$command->expects( $this->once() )
+			->method( 'load_config' )
+			->willReturnCallback(
+				function () use ( &$calls ) {
+					$calls[] = 'load';
+					return (object) [];
+				}
+			);
+
+		$command->expects( $this->once() )
+			->method( 'from_config' )
+			->willReturnCallback(
+				function () use ( &$calls ) {
+					$calls[] = 'config';
+				}
+			);
+
+		$command->comments( [], [ 'config' => 'wp-scrubber.json' ] );
+
+		$this->assertSame( [ 'load', 'comments', 'config' ], array_values( array_unique( $calls ) ) );
+	}
+
+	/**
 	 * Test that the config path comes from the --config value.
 	 */
 	public function test_get_config_path_resolves_config_value() {
