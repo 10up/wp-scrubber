@@ -145,7 +145,7 @@ class JSONScrubber {
 
 		foreach ( $this->config->options as $option ) {
 			foreach ( $this->get_option_names( $option->name ) as $option_name ) {
-				if ( ! empty( $option->fields ) ) {
+				if ( 'clear_fields' === $option->action ) {
 					$this->clear_option_fields( $option_name, $option->fields );
 
 				} elseif ( 'remove' === $option->action ) {
@@ -169,7 +169,7 @@ class JSONScrubber {
 	/**
 	 * Get the option names that match a rule name.
 	 *
-	 * A name that contains `%` is a LIKE pattern. Any other name matches itself.
+	 * A name that contains `%` is a LIKE pattern where `%` is the only wildcard. Any other name matches itself.
 	 *
 	 * @param string $name Option name or pattern.
 	 *
@@ -182,7 +182,9 @@ class JSONScrubber {
 			return [ $name ];
 		}
 
-		return $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$like = implode( '%', array_map( [ $wpdb, 'esc_like' ], explode( '%', $name ) ) );
+
+		return $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
 	/**

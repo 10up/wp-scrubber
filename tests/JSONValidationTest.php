@@ -415,7 +415,7 @@ final class JSONValidationTest extends TestCase {
 			'options' => [
 				[
 					'name'   => 'test_%',
-					'action' => 'remove',
+					'action' => 'clear_fields',
 					'fields' => [ 'secret', 'token' ],
 				],
 			],
@@ -428,27 +428,70 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
-	 * Test case for validating an option with fields that are not an array of strings.
+	 * Test case for validating clear_fields without a usable fields array.
 	 */
-	public function test_validate_options_config_fields_error() {
-		foreach ( [ 'secret', [ 'secret', 1 ] ] as $fields ) {
-			$_config = [
-				'options' => [
-					[
-						'name'   => 'test_option',
-						'action' => 'remove',
-						'fields' => $fields,
-					],
-				],
+	public function test_validate_options_config_clear_fields_error() {
+		foreach ( [ null, 'secret', [], [ 'secret', 1 ] ] as $fields ) {
+			$option = [
+				'name'   => 'test_option',
+				'action' => 'clear_fields',
 			];
-			$config  = json_decode( json_encode( $_config ) );
+
+			if ( null !== $fields ) {
+				$option['fields'] = $fields;
+			}
+
+			$config = json_decode( json_encode( [ 'options' => [ $option ] ] ) );
 
 			$validator = new JSONValidation( $config );
 			$errors    = $validator->get_errors();
 
 			$this->assertCount( 1, $errors );
-			$this->assertEquals( 'Invalid option configuration - Fields must be an array of strings.', $errors[0] );
+			$this->assertEquals( 'Invalid option configuration - The clear_fields action requires a non-empty fields array of strings.', $errors[0] );
 		}
+	}
+
+	/**
+	 * Test case for validating fields on an action other than clear_fields.
+	 */
+	public function test_validate_options_config_fields_with_other_action_error() {
+		$_config = [
+			'options' => [
+				[
+					'name'   => 'test_option',
+					'action' => 'remove',
+					'fields' => [ 'secret' ],
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+		$errors    = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid option configuration - Fields are only allowed with the clear_fields action.', $errors[0] );
+	}
+
+	/**
+	 * Test case for clear_fields with a missing option name.
+	 */
+	public function test_validate_options_config_clear_fields_missing_name_error() {
+		$_config = [
+			'options' => [
+				[
+					'action' => 'clear_fields',
+					'fields' => [ 'secret' ],
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+		$errors    = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid option configuration - Missing field name.', $errors[0] );
 	}
 
 	/**

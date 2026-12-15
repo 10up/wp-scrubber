@@ -270,6 +270,8 @@ final class JSONScrubberTest extends TestCase {
 		$wpdb          = Mockery::mock( 'WPDB' );
 		$wpdb->options = 'wp_options';
 
+		$this->mock_esc_like( $wpdb );
+
 		$wpdb->shouldReceive( 'prepare' )
 			->once()
 			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', '%api_key%' )
@@ -294,6 +296,72 @@ final class JSONScrubberTest extends TestCase {
 
 		$this->assertNull( $result );
 		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that an underscore in a pattern is matched literally.
+	 */
+	public function test_scrub_options_like_pattern_escapes_underscore() {
+		global $wpdb;
+
+		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'my_%_key', 'action' => 'remove' ] ] ] ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$this->mock_esc_like( $wpdb );
+
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', 'my\\_%\\_key' )
+			->andReturns( 'prepared' );
+
+		$wpdb->shouldReceive( 'get_col' )->once()->with( 'prepared' )->andReturns( [ 'my_a_key' ] );
+		$wpdb->shouldReceive( 'delete' )->once()->with( 'wp_options', [ 'option_name' => 'my_a_key' ] );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a name without a percent sign matches exactly and runs no query.
+	 */
+	public function test_scrub_options_exact_name_with_underscore() {
+		global $wpdb;
+
+		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'my_option', 'action' => 'remove' ] ] ] ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldNotReceive( 'esc_like' );
+		$wpdb->shouldNotReceive( 'get_col' );
+		$wpdb->shouldReceive( 'delete' )->once()->with( 'wp_options', [ 'option_name' => 'my_option' ] );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Mock esc_like the way WordPress escapes LIKE wildcards.
+	 *
+	 * @param \Mockery\MockInterface $wpdb Mocked database.
+	 */
+	private function mock_esc_like( $wpdb ): void {
+		$wpdb->shouldReceive( 'esc_like' )
+			->andReturnUsing(
+				function ( $text ) {
+					return addcslashes( $text, '_%\\' );
+				}
+			);
 	}
 
 	/**
@@ -356,7 +424,7 @@ final class JSONScrubberTest extends TestCase {
 					'options' => [
 						[
 							'name'   => 'test_option',
-							'action' => 'remove',
+							'action' => 'clear_fields',
 							'fields' => [ 'secret' ],
 						],
 					],
@@ -394,7 +462,7 @@ final class JSONScrubberTest extends TestCase {
 					'options' => [
 						[
 							'name'   => 'test_option',
-							'action' => 'remove',
+							'action' => 'clear_fields',
 							'fields' => [ 'secret' ],
 						],
 					],
@@ -435,7 +503,7 @@ final class JSONScrubberTest extends TestCase {
 					'options' => [
 						[
 							'name'   => 'test_option',
-							'action' => 'remove',
+							'action' => 'clear_fields',
 							'fields' => $fields,
 						],
 					],

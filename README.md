@@ -180,9 +180,14 @@ Define WordPress options to scrub.
 }
 ```
 
-- `name`: Option name. A name that contains `%` is a SQL LIKE pattern, for example `%api_key%`.
+- `name`: Option name. A name that contains `%` is a SQL LIKE pattern, for example `%api_key%`. `%` is the only wildcard. `_` matches a literal underscore.
 - `action`, `faker_type`, `value`: As described above.
-- `fields`: Optional array of keys. The scrubber sets these keys to an empty string at any depth inside a serialized or JSON option value. It keeps the rest of the value and the option row, and it ignores the action. A value that is not an array or a JSON object, such as a serialized object, stays unchanged.
+- `clear_fields`: An action that keeps the option and sets the keys in `fields` to an empty string at any depth inside a serialized or JSON option value. A value that is not an array or a JSON object, such as a serialized object, stays unchanged.
+- `fields`: Required array of keys with `clear_fields`, and not allowed with any other action.
+
+```json
+{ "name": "my_settings", "action": "clear_fields", "fields": [ "api_key" ] }
+```
 
 #### User Data
 Define user data fields to scrub.
