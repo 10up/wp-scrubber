@@ -7,6 +7,7 @@
 
 use WP_Mock\Tools\TestCase;
 
+use function TenUpWPScrubber\Helpers\get_all_revision_ids_from_post_ids;
 use function TenUpWPScrubber\Helpers\get_default_plan;
 use function TenUpWPScrubber\Helpers\get_dummy_users;
 use function TenUpWPScrubber\Helpers\scrub_comments;
@@ -460,5 +461,33 @@ class HelpersTest extends TestCase {
 		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Cumpton', 'last_name', 1 );
 		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Grata', 'nickname', 1 );
 		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that revision IDs are read from the current site's posts table.
+	 */
+	public function test_get_all_revision_ids_from_post_ids() {
+		global $wpdb;
+
+		$wpdb        = Mockery::mock( 'wpdb' );
+		$wpdb->posts = 'wp_2_posts';
+		$wpdb->shouldReceive( 'get_col' )
+			->once()
+			->with( Mockery::pattern( "/^SELECT ID\\s+FROM wp_2_posts\\s+WHERE post_type = 'revision'\\s+AND post_parent IN \\(1,2\\);$/" ) )
+			->andReturn( [ '3' ] );
+
+		$this->assertSame( [ '3' ], get_all_revision_ids_from_post_ids( [ 1, 2 ] ) );
+	}
+
+	/**
+	 * Test that no query runs when there are no post IDs.
+	 */
+	public function test_get_all_revision_ids_from_post_ids_empty() {
+		global $wpdb;
+
+		$wpdb = Mockery::mock( 'wpdb' );
+		$wpdb->shouldNotReceive( 'get_col' );
+
+		$this->assertSame( [], get_all_revision_ids_from_post_ids( [] ) );
 	}
 }

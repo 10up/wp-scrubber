@@ -172,7 +172,7 @@ class JSONScrubber {
 		global $wpdb;
 
 		if ( ! post_type_exists( $post_type ) ) {
-			WP_CLI::warning( "Post type {$post_type} is not registered. Its posts are deleted, but their term relationships are kept and term counts are not updated." );
+			WP_CLI::warning( "Post type {$post_type} is not registered. Its posts are deleted, but term counts for its unregistered taxonomies are not recounted." );
 		}
 
 		$total      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s", $post_type ) );
@@ -189,17 +189,12 @@ class JSONScrubber {
 				break;
 			}
 
-			if ( 0 < $last_id ) {
-				usleep( 100 );
-			}
-
 			$last_id = end( $post_ids );
 			$post_in = implode( ',', $post_ids );
 
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$revision_ids = array_map( 'intval', $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'revision' AND post_parent IN ({$post_in})" ) );
 			$ids_in       = implode( ',', array_merge( $post_ids, $revision_ids ) );
-			$tt_ids       = [];
 
 			if ( ! empty( $taxonomies ) ) {
 				$tax_in = implode( ',', array_fill( 0, count( $taxonomies ), '%s' ) );
@@ -209,28 +204,24 @@ class JSONScrubber {
 
 				foreach ( $rows as $row ) {
 					$tt_id                             = (int) $row->term_taxonomy_id;
-					$tt_ids[]                          = $tt_id;
 					$terms[ $row->taxonomy ][ $tt_id ] = $tt_id;
 				}
 			}
 
+			$tr_from    = "{$wpdb->term_relationships} tr INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id";
 			$statements = [
-				[ $wpdb->posts, 'post_parent', 'replace', "UPDATE {$wpdb->posts} SET post_parent = 0", "post_type = 'attachment' AND post_parent IN ({$post_in})" ],
-				[ $wpdb->commentmeta, '*', 'delete', "DELETE FROM {$wpdb->commentmeta}", "comment_id IN (SELECT comment_ID FROM {$wpdb->comments} WHERE comment_post_ID IN ({$ids_in}))" ],
-				[ $wpdb->comments, '*', 'delete', "DELETE FROM {$wpdb->comments}", "comment_post_ID IN ({$ids_in})" ],
-				[ $wpdb->postmeta, '*', 'delete', "DELETE FROM {$wpdb->postmeta}", "post_id IN ({$ids_in})" ],
+				[ $wpdb->posts, 'post_parent', 'replace', "UPDATE {$wpdb->posts} SET post_parent = 0", $wpdb->posts, "post_type = 'attachment' AND post_parent IN ({$post_in})" ],
+				[ $wpdb->commentmeta, '*', 'delete', "DELETE FROM {$wpdb->commentmeta}", $wpdb->commentmeta, "comment_id IN (SELECT comment_ID FROM {$wpdb->comments} WHERE comment_post_ID IN ({$ids_in}))" ],
+				[ $wpdb->comments, '*', 'delete', "DELETE FROM {$wpdb->comments}", $wpdb->comments, "comment_post_ID IN ({$ids_in})" ],
+				[ $wpdb->postmeta, '*', 'delete', "DELETE FROM {$wpdb->postmeta}", $wpdb->postmeta, "post_id IN ({$ids_in})" ],
+				[ $wpdb->term_relationships, '*', 'delete', "DELETE tr FROM {$tr_from}", $tr_from, "tr.object_id IN ({$ids_in}) AND tt.taxonomy <> 'link_category'" ],
+				[ $wpdb->posts, '*', 'delete', "DELETE FROM {$wpdb->posts}", $wpdb->posts, "ID IN ({$ids_in})" ],
 			];
+			$results    = [];
 
-			if ( ! empty( $tt_ids ) ) {
-				$statements[] = [ $wpdb->term_relationships, '*', 'delete', "DELETE FROM {$wpdb->term_relationships}", "object_id IN ({$ids_in}) AND term_taxonomy_id IN (" . implode( ',', $tt_ids ) . ')' ];
-			}
-
-			$statements[] = [ $wpdb->posts, '*', 'delete', "DELETE FROM {$wpdb->posts}", "ID IN ({$ids_in})" ];
-			$results      = [];
-
-			foreach ( $statements as [ $table, $name, $action, $sql, $where ] ) {
+			foreach ( $statements as [ $table, $name, $action, $sql, $from, $where ] ) {
 				if ( $this->dry_run ) {
-					$rows                       = ( $plan[ "{$table} {$name}" ]['rows'] ?? 0 ) + Helpers\count_rows( $table, $where );
+					$rows                       = ( $plan[ "{$table} {$name}" ]['rows'] ?? 0 ) + Helpers\count_rows( $from, $where );
 					$plan[ "{$table} {$name}" ] = Helpers\get_plan_row( $table, $name, $action, $rows );
 					continue;
 				}

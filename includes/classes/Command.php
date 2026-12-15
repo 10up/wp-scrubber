@@ -107,6 +107,12 @@ class Command extends WP_CLI_Command {
 
 		$config = $use_config ? $this->load_config( $assoc_args ) : null;
 
+		if ( in_array( 'users', $modes, true ) ) {
+			$this->warn_about_scrubbed_admins( $allowed_domains, $allowed_emails );
+		}
+
+		WP_CLI::confirm( $this->get_confirm_message( $modes, null !== $config ), $assoc_args );
+
 		// Run through the scrubbing process.
 		if ( in_array( 'users', $modes, true ) ) {
 			Helpers\scrub_users( $allowed_domains, $allowed_emails, 'WP_CLI::log' );
@@ -125,6 +131,61 @@ class Command extends WP_CLI_Command {
 		wp_cache_flush();
 
 		do_action( 'wp_scrubber_after_scrub', $args, $assoc_args );
+	}
+
+	/**
+	 * Build the confirmation message.
+	 *
+	 * @param array $modes      Areas to scrub.
+	 * @param bool  $use_config Whether config rules will run.
+	 * @return string
+	 */
+	protected function get_confirm_message( $modes, $use_config ) {
+		$targets = $modes;
+
+		if ( $use_config ) {
+			$targets[] = 'the rules in the config file';
+		}
+
+		return 'This command permanently changes data on this site. It will scrub ' . implode( ' and ', $targets ) . '. This cannot be undone. Continue?';
+	}
+
+	/**
+	 * Warn about administrators who will be scrubbed and lose their login.
+	 *
+	 * @param array $allowed_domains Allowed email domains.
+	 * @param array $allowed_emails  Allowed email addresses.
+	 * @return void
+	 */
+	protected function warn_about_scrubbed_admins( $allowed_domains, $allowed_emails ) {
+		$users = get_users( [ 'role' => 'administrator' ] );
+
+		if ( is_multisite() ) {
+			foreach ( get_super_admins() as $login ) {
+				$super_admin = get_user_by( 'login', $login );
+
+				if ( $super_admin ) {
+					$users[] = $super_admin;
+				}
+			}
+		}
+
+		$logins = [];
+
+		foreach ( $users as $user ) {
+			$data = [
+				'user_email' => $user->user_email,
+				'user_login' => $user->user_login,
+			];
+
+			if ( Helpers\should_scrub_user( $data, $allowed_domains, $allowed_emails ) ) {
+				$logins[ $user->user_login ] = $user->user_login;
+			}
+		}
+
+		if ( ! empty( $logins ) ) {
+			WP_CLI::warning( 'These administrators will get a new login, email and password and will lose access: ' . implode( ', ', $logins ) );
+		}
 	}
 
 	/**
@@ -161,6 +222,9 @@ class Command extends WP_CLI_Command {
 	 *   - table
 	 *   - json
 	 * ---
+	 *
+	 * [--yes]
+	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
@@ -205,6 +269,9 @@ class Command extends WP_CLI_Command {
 	 *   - json
 	 * ---
 	 *
+	 * [--yes]
+	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
+	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
 	 * @return void
@@ -241,6 +308,9 @@ class Command extends WP_CLI_Command {
 	 *   - table
 	 *   - json
 	 * ---
+	 *
+	 * [--yes]
+	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
