@@ -149,7 +149,7 @@ function scrub_comments( $logger = null, $replace_tables = true ) {
  * Read users in batches of 1,000.
  *
  * @param string $table Users table name.
- * @return \Generator Batches of users with ID, user_login and user_email.
+ * @return \Generator Batches of users with ID, user_login, user_nicename and user_email.
  */
 function get_user_batches( $table ) {
 	global $wpdb;
@@ -157,7 +157,7 @@ function get_user_batches( $table ) {
 	$last_id = 0;
 
 	while ( true ) {
-		$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_email FROM {$table} WHERE ID > %d ORDER BY ID LIMIT 1000", $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$users = $wpdb->get_results( $wpdb->prepare( "SELECT ID, user_login, user_nicename, user_email FROM {$table} WHERE ID > %d ORDER BY ID LIMIT 1000", $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		if ( empty( $users ) ) {
 			return;
@@ -475,19 +475,28 @@ function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], 
 		$dummy_users = get_dummy_users();
 		$skip_fields = $verify ? array_column( $user_data->fields ?? [], 'name' ) : [];
 		$skip_meta   = $verify ? array_column( $user_data->meta_fields ?? [], 'name' ) : [];
+		$checks      = array_diff_key(
+			[
+				'user_email'    => 'email',
+				'user_login'    => 'username',
+				'user_nicename' => 'username',
+			],
+			array_flip( $skip_fields )
+		);
+		$check       = array_key_first( $checks ) ?? 'user_email';
 
 		foreach ( get_user_batches( $wpdb->users ) as $users ) {
 			foreach ( $users as $user ) {
-				if ( should_scrub_user( $user, $allowed_domains, $allowed_emails ) && ( ! $verify || $dummy_users[ $user['ID'] % 1000 ]['email'] !== $user['user_email'] ) ) {
+				if ( should_scrub_user( $user, $allowed_domains, $allowed_emails ) && ( ! $verify || ( ! empty( $checks ) && $dummy_users[ $user['ID'] % 1000 ][ $checks[ $check ] ] !== $user[ $check ] ) ) ) {
 					++$count;
 				}
 			}
 		}
 
-		$columns = $verify ? array_diff( [ 'user_email' ], $skip_fields ) : array_keys( get_scrubbed_user_data( $dummy_users[0], '' ) );
+		$columns = $verify ? [ $check ] : array_keys( get_scrubbed_user_data( $dummy_users[0], '' ) );
 
 		foreach ( $columns as $column ) {
-			$plan[] = get_plan_row( $wpdb->users, $column, 'replace', $count );
+			$plan[] = get_plan_row( $wpdb->users, $column, 'replace', $verify && empty( $checks ) ? null : $count );
 		}
 
 		$plan = array_merge(
@@ -509,7 +518,7 @@ function get_default_plan( $modes, $allowed_domains = [], $allowed_emails = [], 
 }
 
 /**
- * Count the replaced user meta rows whose value is not the dummy value the scrub writes, reading 1,000 rows at a time.
+ * Count the replaced user meta rows of existing users whose value is not the dummy value the scrub writes, reading 1,000 rows at a time.
  *
  * @param array $skip Meta keys not to check.
  * @return array Report rows.
@@ -525,7 +534,7 @@ function get_user_meta_replace_check( $skip = [] ) {
 		$last_id = 0;
 
 		while ( true ) {
-			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT umeta_id, user_id, meta_value FROM {$wpdb->usermeta} WHERE meta_key = %s AND umeta_id > %d ORDER BY umeta_id LIMIT 1000", $meta_key, $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT umeta_id, user_id, meta_value FROM {$wpdb->usermeta} WHERE meta_key = %s AND user_id IN (SELECT ID FROM {$wpdb->users}) AND umeta_id > %d ORDER BY umeta_id LIMIT 1000", $meta_key, $last_id ), 'ARRAY_A' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 			if ( empty( $rows ) ) {
 				break;

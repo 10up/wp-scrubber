@@ -207,9 +207,9 @@ class HelpersTest extends TestCase {
 
 		$plan = get_default_plan( [ 'users' ], [ '10up.com' ] );
 
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 0 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 1000 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
-		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users WHERE ID > 1001 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_nicename, user_email FROM wp_users WHERE ID > 0 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_nicename, user_email FROM wp_users WHERE ID > 1000 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_nicename, user_email FROM wp_users WHERE ID > 1001 ORDER BY ID LIMIT 1000', 'ARRAY_A' );
 
 		$this->assertSame(
 			[
@@ -389,6 +389,7 @@ class HelpersTest extends TestCase {
 
 		$this->assertSame(
 			[
+				[ 'wp_users', 'user_login', 'replace', 1 ],
 				[ 'wp_usermeta', 'session_tokens', 'clear', 0 ],
 				[ 'wp_usermeta', '_application_passwords', 'delete', 0 ],
 				[ 'wp_usermeta', 'community-events-location', 'delete', 0 ],
@@ -400,6 +401,110 @@ class HelpersTest extends TestCase {
 			],
 			array_map( 'array_values', get_default_plan( [ 'users' ], [], [], true, $user_data ) )
 		);
+	}
+
+	/**
+	 * Get the users columns a config overrides and the users row verify reports.
+	 *
+	 * @return array
+	 */
+	public function users_check_provider() {
+		return [
+			'no override'               => [ [], [ 'wp_users', 'user_email', 'replace', 2 ] ],
+			'email'                     => [ [ 'user_email' ], [ 'wp_users', 'user_login', 'replace', 1 ] ],
+			'email and login'           => [ [ 'user_email', 'user_login' ], [ 'wp_users', 'user_nicename', 'replace', 2 ] ],
+			'email, login and nicename' => [ [ 'user_email', 'user_login', 'user_nicename' ], [ 'wp_users', 'user_email', 'replace', 'not checked' ] ],
+		];
+	}
+
+	/**
+	 * Test that verify checks the first users column the config does not override, and keeps allowed users.
+	 *
+	 * @dataProvider users_check_provider
+	 *
+	 * @param array $fields   Users columns the config overrides.
+	 * @param array $expected Users row verify reports.
+	 */
+	public function test_get_default_plan_verify_checks_users_column_config_keeps( $fields, $expected ) {
+		global $wpdb;
+
+		$this->mock_plan_wpdb( [] );
+
+		$dummy = get_dummy_users();
+		$users = [
+			[
+				'ID'            => '2',
+				'user_login'    => $dummy[2]['username'],
+				'user_nicename' => 'jane',
+				'user_email'    => 'jane@gmail.com',
+			],
+			[
+				'ID'            => '3',
+				'user_login'    => 'jreal',
+				'user_nicename' => 'jreal',
+				'user_email'    => 'jane.real@gmail.com',
+			],
+			[
+				'ID'            => '4',
+				'user_login'    => 'staff',
+				'user_nicename' => 'staff',
+				'user_email'    => 'staff@10up.com',
+			],
+		];
+
+		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
+			function ( $query ) use ( $users ) {
+				return str_contains( $query, 'ID > 0 ' ) ? $users : [];
+			}
+		);
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$user_data = (object) [
+			'fields' => array_map(
+				fn( $name ) => (object) [
+					'name'       => $name,
+					'action'     => 'faker',
+					'faker_type' => 'word',
+				],
+				$fields
+			),
+		];
+
+		$this->assertSame( $expected, array_values( get_default_plan( [ 'users' ], [ '10up.com' ], [], true, $user_data )[0] ) );
+	}
+
+	/**
+	 * Test that verify checks replaced user meta only for users that exist.
+	 */
+	public function test_get_default_plan_verify_skips_orphan_user_meta() {
+		global $wpdb;
+
+		$this->mock_plan_wpdb( [] );
+
+		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
+			function ( $query ) {
+				if ( str_contains( $query, "meta_key = 'first_name' AND user_id IN (SELECT ID FROM wp_users) AND umeta_id > 0 " ) ) {
+					return [];
+				}
+
+				if ( str_contains( $query, "meta_key = 'first_name'" ) && ! str_contains( $query, 'user_id IN (SELECT ID FROM wp_users)' ) ) {
+					return [
+						[
+							'umeta_id'   => '9',
+							'user_id'    => '987654',
+							'meta_value' => 'Orphan',
+						],
+					];
+				}
+
+				return [];
+			}
+		);
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$this->assertContains( [ 'wp_usermeta', 'first_name', 'replace', 0 ], array_map( 'array_values', get_default_plan( [ 'users' ], [], [], true ) ) );
 	}
 
 	/**
@@ -450,9 +555,9 @@ class HelpersTest extends TestCase {
 
 		$this->assertSame(
 			[
-				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND umeta_id > 0 ORDER BY umeta_id LIMIT 1000",
-				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND umeta_id > 1000 ORDER BY umeta_id LIMIT 1000",
-				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND umeta_id > 1500 ORDER BY umeta_id LIMIT 1000",
+				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND user_id IN (SELECT ID FROM wp_users) AND umeta_id > 0 ORDER BY umeta_id LIMIT 1000",
+				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND user_id IN (SELECT ID FROM wp_users) AND umeta_id > 1000 ORDER BY umeta_id LIMIT 1000",
+				"SELECT umeta_id, user_id, meta_value FROM wp_usermeta WHERE meta_key = 'last_name' AND user_id IN (SELECT ID FROM wp_users) AND umeta_id > 1500 ORDER BY umeta_id LIMIT 1000",
 			],
 			$queries
 		);

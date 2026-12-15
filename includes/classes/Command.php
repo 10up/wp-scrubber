@@ -329,7 +329,7 @@ class Command extends WP_CLI_Command {
 	 * ## OPTIONS
 	 *
 	 * [--allowed-domains]
-	 * : Comma separated list of email domains. Users with this email domain are kept by the scrub and are not checked. 10up.com and get10up.com are allowed by default.
+	 * : Comma separated list of email domains. Users with this email domain are kept by the scrub and are not checked. 10up.com, get10up.com, and fueled.com are allowed by default.
 	 *
 	 * [--allowed-emails]
 	 * : Comma separated list of email addresses. Users with this email are kept by the scrub and are not checked.

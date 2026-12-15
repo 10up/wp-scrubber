@@ -81,17 +81,21 @@ On a multisite, it checks comments on the current site only, like `wp scrub comm
 
 ```
 wp site list --field=url | xargs -n1 -I % wp --url=% scrub verify
-``` It takes the same `--allowed-domains`, `--allowed-emails`, `--config` and `--ignore-config` options as `wp scrub all`. Use the same values as the scrub, or users kept by the scrub are reported as left.
+```
+
+It takes the same `--allowed-domains`, `--allowed-emails`, `--config` and `--ignore-config` options as `wp scrub all`. Use the same values as the scrub, or users kept by the scrub are reported as left.
 
 What counts as left:
- * Users: users the scrub does not keep (allowed domains and emails) whose email is not the dummy email the scrub writes for their ID.
- * User meta `first_name`, `last_name` and `nickname`: rows that do not hold the dummy value the scrub writes for their user.
+ * Users: users the scrub does not keep (allowed domains and emails) whose email is not the dummy email the scrub writes for their ID. When a config `user_data` rule writes `user_email`, the dummy `user_login` is checked instead, then `user_nicename`. When the config writes all three, users are listed as `not checked`.
+ * User meta `first_name`, `last_name` and `nickname`: rows of existing users that do not hold the dummy value the scrub writes for their user.
  * Emptied user meta: rows that are not empty. Replaced `admin_email` options and network meta: rows that are not `admin@example.com`.
  * Deleted meta keys and options, `remove` meta fields and options (including `%` patterns), post types with `delete`, emptied tables and `truncate_tables`: rows that still exist.
  * `remove` fields and columns: rows that are not empty. `replace` fields, meta fields, columns and options: rows that do not hold the replacement value.
  * `clear_fields` options: options where a listed field is not empty.
  * `faker` rules write random values, so they cannot be checked and are listed as `not checked`.
  * Users columns and user meta keys that a config `user_data` rule also writes are checked only against the config rule, because it runs after the default scrub.
+
+Options that WordPress or a plugin creates again when a page loads, such as `widget_%` or `_transient_%`, can show as left after a `remove` rule.
 
 ## CLI Arguments
 
@@ -107,7 +111,7 @@ What counts as left:
    * ex: `wp scrub all --config=/path/to/rules.json`
  * `--ignore-config` - Do not use the `wp-scrubber.json` file in `wp-content/`.
    * ex: `wp scrub all --ignore-config`
- * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config.
+ * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config. A count that fails, for example because a table does not exist, shows as `error`.
    * ex: `wp scrub all --dry-run`
  * `--format` - Output format of the dry run report, `table` or `json`. Ignored without `--dry-run`.
    * ex: `wp scrub all --dry-run --format=json`
