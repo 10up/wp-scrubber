@@ -131,6 +131,11 @@ class CommandTest extends TestCase {
 				return rtrim( $value, '/' ) . '/';
 			}
 		);
+		WP_Mock::userFunction( 'path_is_absolute' )->andReturnUsing(
+			function ( $path ) {
+				return 1 === preg_match( '#^([a-zA-Z]:[\\\\/]|/)#', $path );
+			}
+		);
 
 		$command = new Command();
 		$method  = new ReflectionMethod( $command, 'get_config_path' );
@@ -140,6 +145,7 @@ class CommandTest extends TestCase {
 		$this->assertSame( WP_CONTENT_DIR . '/rules.json', $method->invoke( $command, [ 'config' => 'rules.json' ] ) );
 		$this->assertSame( WP_CONTENT_DIR . '/rules/site.json', $method->invoke( $command, [ 'config' => 'rules/site.json' ] ) );
 		$this->assertSame( '/etc/scrubber/rules.json', $method->invoke( $command, [ 'config' => '/etc/scrubber/rules.json' ] ) );
+		$this->assertSame( 'C:\\sites\\wp-scrubber.json', $method->invoke( $command, [ 'config' => 'C:\\sites\\wp-scrubber.json' ] ) );
 		$this->assertSame( '/srv/my%20site/rules.json', $method->invoke( $command, [ 'config' => ' /srv/my%20site/rules.json ' ] ) );
 	}
 }
