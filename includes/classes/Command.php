@@ -42,6 +42,8 @@ class Command extends WP_CLI_Command {
 				'config'            => null,
 				'ignore-config'     => null,
 				'ignore-db-errors'  => false,
+				'dry-run'           => false,
+				'format'            => 'table',
 			)
 		);
 
@@ -71,6 +73,17 @@ class Command extends WP_CLI_Command {
 		// Add user emails which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-emails'] ) ) {
 			$allowed_emails = array_merge( $allowed_emails, explode( ',', $assoc_args['allowed-emails'] ) );
+		}
+
+		if ( ! empty( $assoc_args['dry-run'] ) ) {
+			$plan = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails );
+
+			if ( $use_config ) {
+				$plan = array_merge( $plan, $this->from_config( $this->load_config( $assoc_args ), $assoc_args ) );
+			}
+
+			$this->report( $plan, $assoc_args['format'] );
+			return;
 		}
 
 		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
@@ -175,7 +188,7 @@ class Command extends WP_CLI_Command {
 	 * ## OPTIONS
 	 *
 	 * [--allowed-domains]
-	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com and get10up.com are ignored by default.
+	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com, get10up.com, and fueled.com are ignored by default.
 	 *
 	 * [--allowed-emails]
 	 * : Comma separated list of email addresses. Any WordPress user with this email will be ignored by the scrubbing scripts.
@@ -192,8 +205,20 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-db-errors]
 	 * : Ignore scrubbing errors during runtime.
 	 *
+	 * [--dry-run]
+	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
+	 *
+	 * [--format=<format>]
+	 * : Output format of the dry run report. Ignored without --dry-run.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 * ---
+	 *
 	 * [--yes]
-	 * : Answer yes to the confirmation prompt.
+	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
@@ -209,7 +234,7 @@ class Command extends WP_CLI_Command {
 	 * ## OPTIONS
 	 *
 	 * [--allowed-domains]
-	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com and get10up.com are ignored by default.
+	 * : Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. 10up.com, get10up.com, and fueled.com are ignored by default.
 	 *
 	 * [--allowed-emails]
 	 * : Comma separated list of email addresses. Any WordPress user with this email will be ignored by the scrubbing scripts.
@@ -226,8 +251,20 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-db-errors]
 	 * : Ignore scrubbing errors during runtime.
 	 *
+	 * [--dry-run]
+	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
+	 *
+	 * [--format=<format>]
+	 * : Output format of the dry run report. Ignored without --dry-run.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 * ---
+	 *
 	 * [--yes]
-	 * : Answer yes to the confirmation prompt.
+	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
@@ -254,8 +291,20 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-db-errors]
 	 * : Ignore scrubbing errors during runtime.
 	 *
+	 * [--dry-run]
+	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
+	 *
+	 * [--format=<format>]
+	 * : Output format of the dry run report. Ignored without --dry-run.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 * ---
+	 *
 	 * [--yes]
-	 * : Answer yes to the confirmation prompt.
+	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
@@ -326,27 +375,41 @@ class Command extends WP_CLI_Command {
 	 *
 	 * @param object $config     Config object.
 	 * @param array  $assoc_args Associative arguments passed to the command.
-	 * @return void
+	 * @return array Dry run report rows.
 	 */
 	protected function from_config( $config, $assoc_args ) {
 		global $wpdb;
 
 		$show_errors = empty( $assoc_args['ignore-db-errors'] );
+		$dry_run     = ! empty( $assoc_args['dry-run'] );
+		$plan        = [];
 
 		if ( is_multisite() ) {
 			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
 			foreach ( $blog_ids as $blog_id ) {
 				switch_to_blog( $blog_id );
-				WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
-				$this->scrub_config( $config, $show_errors );
-				WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Finished scrubbing blog ' . get_home_url() . PHP_EOL . WP_CLI::colorize( '%n' ) );
+
+				if ( ! $dry_run ) {
+					WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
+				}
+
+				$plan = array_merge( $plan, $this->scrub_config( $config, $show_errors, $dry_run ) );
+
+				if ( ! $dry_run ) {
+					WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Finished scrubbing blog ' . get_home_url() . PHP_EOL . WP_CLI::colorize( '%n' ) );
+				}
+
 				restore_current_blog();
 			}
 		} else {
-			$this->scrub_config( $config, $show_errors );
+			$plan = $this->scrub_config( $config, $show_errors, $dry_run );
 		}
 
-		WP_CLI::success( 'Scrubbing complete!' );
+		if ( ! $dry_run ) {
+			WP_CLI::success( 'Scrubbing complete!' );
+		}
+
+		return $plan;
 	}
 
 	/**
@@ -354,14 +417,28 @@ class Command extends WP_CLI_Command {
 	 *
 	 * @param object $config      Config object.
 	 * @param bool   $show_errors Show errors.
+	 * @param bool   $dry_run     Count the rows each rule would change instead of changing them.
+	 * @return array Dry run report rows.
 	 */
-	protected function scrub_config( $config, $show_errors ) {
-		$scrubber = new JSONScrubber( $config, $show_errors );
+	protected function scrub_config( $config, $show_errors, $dry_run = false ) {
+		$scrubber = new JSONScrubber( $config, $show_errors, $dry_run );
 		$scrubber->scrub_users();
 		$scrubber->scrub_post_types();
 		$scrubber->scrub_taxonomies();
 		$scrubber->scrub_options();
 		$scrubber->scrub_custom_tables();
 		$scrubber->truncate_tables();
+
+		return $scrubber->get_plan();
+	}
+
+	/**
+	 * Print the dry run report.
+	 *
+	 * @param array  $plan   Report rows.
+	 * @param string $format Output format.
+	 */
+	protected function report( $plan, $format ) {
+		\WP_CLI\Utils\format_items( $format, $plan, [ 'table', 'name', 'action', 'rows' ] );
 	}
 }

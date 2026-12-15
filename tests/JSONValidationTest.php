@@ -421,7 +421,6 @@ final class JSONValidationTest extends TestCase {
 								[
 									'name'   => 'secret',
 									'action' => 'clear_fields',
-									'fields' => [ 'api_key' ],
 								],
 							],
 						],

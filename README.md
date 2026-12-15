@@ -30,7 +30,7 @@ When creating an export for local development, best practice is to export a scru
  * Scrub the data on the lower environment with the `wp scrub all` command.
  * Export the scrubbed database.
 
-The commands ask for confirmation before changing anything, because a scrub cannot be undone. If administrators will be scrubbed, their logins are listed in a warning first. Pass `--yes` to skip the prompt. Scripts and CI must pass `--yes`, for example `wp scrub all --yes`.
+The commands ask for confirmation before changing anything, because a scrub cannot be undone. If administrators will be scrubbed, their logins are listed in a warning first. Pass `--yes` to skip the prompt. Scripts and CI must pass `--yes`, for example `wp scrub all --yes`. A dry run (`--dry-run`) writes nothing and does not prompt.
 
 Note: On WordPress VIP, scrubbing commands will occur automatically when copying from production to a lower environment.
 
@@ -68,18 +68,22 @@ wp cache flush --network
 
 ## CLI Arguments
 
- * `--allowed-domains` - Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. `10up.com` and `get10up.com` are ignored by default.
+ * `--allowed-domains` - Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. `10up.com`, `get10up.com`, and `fueled.com` are ignored by default.
    * ex: `wp scrub all --allowed-domains=example.com,example.net`
  * `--allowed-emails` - Comma separated list of email addresses. Any WordPress user with this email will be ignored by the scrubbing scripts.
    * ex: `wp scrub all --allowed-emails=user1@example.com,user2@example.com`
  * `--ignore-size-limit` - Ignore the database size limit.
    * ex: `wp scrub all --ignore-size-limit
- * `--yes` - Skip the confirmation prompt.
+ * `--yes` - Skip the confirmation prompt. A dry run does not prompt.
    * ex: `wp scrub all --yes`
  * `--config=<file>` - Path to the JSON config file. A relative path is relative to `wp-content/`. An absolute path is used as is.
    * ex: `wp scrub all --config=/path/to/rules.json`
  * `--ignore-config` - Do not use the `wp-scrubber.json` file in `wp-content/`.
    * ex: `wp scrub all --ignore-config`
+ * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config.
+   * ex: `wp scrub all --dry-run`
+ * `--format` - Output format of the dry run report, `table` or `json`. Ignored without `--dry-run`.
+   * ex: `wp scrub all --dry-run --format=json`
 
 ## Database Size Limit
 WP Scrubber includes a database size limit of 2GB. This limit exists as a failsafe to prevent the scrubbing action from taking effect on large sites, unless the developer chosen to ignore the warning.
@@ -106,7 +110,7 @@ It is encouraged that `WP_ENVIRONMENT_TYPE` be updated to `local` and `staging`,
 
 In addition to CLI arguments, three filters are available to developers
 
-1. `wp_scrubber_allowed_email_domains` - Allows for ignoring users based on their email domain. By default, `10up.com` and `get10up.com` are ignored.
+1. `wp_scrubber_allowed_email_domains` - Allows for ignoring users based on their email domain. By default, `10up.com`, `get10up.com`, and `fueled.com` are ignored.
 2. `wp_scrubber_allowed_emails` - Allows for ignoring specific users based on their full email address. Helpful if you want to save certain users from an organization, but not all of them.
 3. `wp_scrubber_should_scrub_user` - If you conditions are more complex, you can use this filter to check each user individually.
 
