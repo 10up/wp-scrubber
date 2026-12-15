@@ -209,6 +209,7 @@ function scrub_users( array $allowed_domains = [], array $allowed_emails = [], ?
  * @return void
  */
 function scrub_sensitive_data() {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	if ( ! is_multisite() ) {
@@ -216,13 +217,13 @@ function scrub_sensitive_data() {
 		return;
 	}
 
-	$wpdb->update( $wpdb->sitemeta, [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
+	$wpdb->update( (string) $wpdb->sitemeta, [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
 	$wpdb->query( "DELETE FROM {$wpdb->sitemeta} WHERE meta_key IN ('network_admin_hash','new_admin_email')" );
 	$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
 	$wpdb->query( "TRUNCATE TABLE {$wpdb->signups}" );
 
-	foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
-		switch_to_blog( $blog_id );
+	foreach ( array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) as $blog_id ) {
+		switch_to_blog( (int) $blog_id );
 		scrub_site_options();
 		restore_current_blog();
 	}
@@ -234,6 +235,7 @@ function scrub_sensitive_data() {
  * @return void
  */
 function scrub_site_options() {
+	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$wpdb->update( $wpdb->options, [ 'option_value' => 'admin@example.com' ], [ 'option_name' => 'admin_email' ] );
@@ -259,10 +261,11 @@ function scrub_user( array $user, array $dummy_user, array $allowed_domains = []
 	}
 
 	/**
-	 * Allow site owners to define their own user password ruleset.
-	 * Otherwise, use the WordPress generated password.
-	 * wp_generate_password() could potentially have performance
-	 * issues on sites with a large user base.
+	 * Filters the hashed password given to scrubbed users.
+	 *
+	 * Return false to hash a password from wp_generate_password(), which can be slow on sites with many users.
+	 *
+	 * @param string|false $password Hashed password, or false to generate one.
 	 */
 	$password = apply_filters( 'wp_scrubber_scrubbed_password', false );
 	if ( false === $password ) {
@@ -295,7 +298,11 @@ function should_scrub_user( array $user, array $allowed_domains = [], array $all
 
 	$scrub = true;
 
-	// Check if the user is part of list of allowed email domains.
+	/**
+	 * Filters the email domains whose users are not scrubbed.
+	 *
+	 * @param string[] $allowed_domains Allowed email domains.
+	 */
 	$allowed_email_domains = apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains );
 
 	foreach ( $allowed_email_domains as $domain ) {
@@ -304,7 +311,11 @@ function should_scrub_user( array $user, array $allowed_domains = [], array $all
 		}
 	}
 
-	// Check if the user has been specifically allowed.
+	/**
+	 * Filters the email addresses whose users are not scrubbed.
+	 *
+	 * @param string[] $allowed_emails Allowed email addresses.
+	 */
 	$allowed_emails = apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails );
 	foreach ( $allowed_emails as $email ) {
 		if ( $user['user_email'] === $email ) {
@@ -312,6 +323,12 @@ function should_scrub_user( array $user, array $allowed_domains = [], array $all
 		}
 	}
 
+	/**
+	 * Filters whether a user is scrubbed.
+	 *
+	 * @param bool                                                      $scrub Whether to scrub the user.
+	 * @param array{ID: string, user_login: string, user_email: string} $user  User row.
+	 */
 	return apply_filters( 'wp_scrubber_should_scrub_user', $scrub, $user );
 }
 
@@ -365,10 +382,9 @@ function get_all_user_ids(): array {
 	$query = "SELECT ID
 		FROM {$wpdb->users}";
 
-	/** @var numeric-string[] $ids */
 	$ids = $wpdb->get_col( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
-	return array_map( intval( ... ), $ids );
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
@@ -382,10 +398,9 @@ function get_all_post_ids_of_post_type( string $post_type ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	/** @var numeric-string[] $ids */
 	$ids = $wpdb->get_col( (string) $wpdb->prepare( 'SELECT ID FROM %i WHERE post_type = %s', $wpdb->posts, $post_type ) );
 
-	return array_map( intval( ... ), $ids );
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
@@ -399,18 +414,22 @@ function get_all_revision_ids_from_post_ids( array $post_ids ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	$post_ids   = array_map( 'intval', $post_ids );
+	$post_ids = array_map( 'intval', $post_ids );
+
+	if ( empty( $post_ids ) ) {
+		return [];
+	}
+
 	$ids_string = implode( ',', $post_ids );
 
-	$query = "SELECT *
-		FROM wp_posts
+	$query = "SELECT ID
+		FROM {$wpdb->posts}
 		WHERE post_type = 'revision'
 		AND post_parent IN ({$ids_string});";
 
-	/** @var numeric-string[] $ids */
 	$ids = $wpdb->get_col( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
-	return array_map( intval( ... ), $ids );
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
@@ -424,10 +443,9 @@ function get_all_term_ids_of_taxonomy( string $taxonomy ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	/** @var numeric-string[] $ids */
 	$ids = $wpdb->get_col( (string) $wpdb->prepare( 'SELECT term_id FROM %i WHERE taxonomy = %s', $wpdb->term_taxonomy, $taxonomy ) );
 
-	return array_map( intval( ... ), $ids );
+	return array_map( intval( ... ), array_filter( $ids, 'is_numeric' ) );
 }
 
 /**
@@ -438,7 +456,6 @@ function get_all_term_ids_of_taxonomy( string $taxonomy ): array {
  * @return mixed The generated fake data.
  */
 function get_fake_data( string $type ): mixed {
-	/** @var \Faker\Generator|null $faker */
 	static $faker;
 
 	if ( ! $faker ) {

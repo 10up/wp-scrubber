@@ -25,7 +25,7 @@ class TestScrubber extends JSONScrubber {
 	 *
 	 * @param string $option_name Option name.
 	 */
-	protected function warn_unreadable_objects( string $option_name ) {
+	protected function warn_unreadable_objects( string $option_name ): void {
 		self::$warned[] = $option_name;
 	}
 

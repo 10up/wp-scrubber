@@ -30,7 +30,11 @@ function setup(): void {
  * @return void
  */
 function vip_scrub_data(): void {
-	/** @var string $command */
+	/**
+	 * Filters the WP-CLI command run on a VIP data sync.
+	 *
+	 * @param string $command WP-CLI command without the leading wp.
+	 */
 	$command = apply_filters( 'wp_scrubber_vip_cleanup_command', 'scrub all' );
 	\WP_CLI::runCommand( $command );
 }

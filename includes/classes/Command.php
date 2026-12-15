@@ -35,7 +35,11 @@ class Command extends WP_CLI_Command {
 			define( 'WP_ADMIN', true );
 		}
 
-		/** @var array<string, string|bool|null> $defaults */
+		/**
+		 * Filters the default arguments of the scrub commands.
+		 *
+		 * @param array<string, string|bool|null> $defaults Default arguments.
+		 */
 		$defaults = apply_filters(
 			'wp_scrubber_scrub_all_defaults',
 			array(
@@ -48,7 +52,6 @@ class Command extends WP_CLI_Command {
 			)
 		);
 
-		/** @var array<string, string|bool|null> $assoc_args */
 		$assoc_args    = wp_parse_args( $assoc_args, $defaults );
 		$use_config    = ! empty( $assoc_args['config'] );
 		$ignore_config = ! empty( $assoc_args['ignore-config'] );
@@ -79,13 +82,22 @@ class Command extends WP_CLI_Command {
 
 		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
 
-		// Check the environment. Do not allow
-		if ( 'production' === wp_get_environment_type() && ! apply_filters( 'wp_scrubber_allow_on_production', false ) ) {
+		/**
+		 * Filters whether the scrub commands can run on production.
+		 *
+		 * @param bool $allow Whether to allow scrubbing on production.
+		 */
+		$allow_on_production = apply_filters( 'wp_scrubber_allow_on_production', false );
+
+		if ( 'production' === wp_get_environment_type() && ! $allow_on_production ) {
 			WP_CLI::error( 'This command cannot be run on a production environment.' );
 		}
 
-		// Limit the plugin on sites with large database sizes.
-		/** @var int $size_limit */
+		/**
+		 * Filters the largest database size in MB that can be scrubbed.
+		 *
+		 * @param int $size_limit Database size limit in MB.
+		 */
 		$size_limit = apply_filters( 'wp_scrubber_db_size_limit', 2000 );
 		if ( $size_limit < Helpers\get_database_size() && empty( $assoc_args['ignore-size-limit'] ) ) {
 			WP_CLI::error( "This database is larger than {$size_limit}MB. Ignore this warning with `--ignore-size-limit`" );
@@ -277,9 +289,8 @@ class Command extends WP_CLI_Command {
 		$show_errors = empty( $assoc_args['ignore-db-errors'] );
 
 		if ( is_multisite() ) {
-			/** @var numeric-string[] $blog_ids */
 			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
-			foreach ( $blog_ids as $blog_id ) {
+			foreach ( array_filter( $blog_ids, 'is_numeric' ) as $blog_id ) {
 				switch_to_blog( (int) $blog_id );
 				WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
 				$this->scrub_config( $config, $show_errors );
