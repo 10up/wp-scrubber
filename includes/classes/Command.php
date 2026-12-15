@@ -53,16 +53,10 @@ class Command extends WP_CLI_Command {
 		$use_config    = ! empty( $assoc_args['config'] );
 		$ignore_config = ! empty( $assoc_args['ignore-config'] );
 
-		if ( $use_config ) {
-			$this->from_config( $args, $assoc_args );
-			return;
-		}
-
 		$config_path = trailingslashit( WP_CONTENT_DIR ) . 'wp-scrubber.json';
 
-		if ( file_exists( $config_path ) && ! $ignore_config ) {
-			$this->from_config( $args, $assoc_args );
-			return;
+		if ( ! $use_config && ! $ignore_config && file_exists( $config_path ) ) {
+			$use_config = true;
 		}
 
 		$allowed_domains = [
@@ -97,13 +91,20 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( "This database is larger than {$size_limit}MB. Ignore this warning with `--ignore-size-limit`" );
 		}
 
+		$config = $use_config ? $this->load_config( $assoc_args ) : null;
+
 		// Run through the scrubbing process.
 		if ( in_array( 'users', $modes, true ) ) {
 			Helpers\scrub_users( $allowed_domains, $allowed_emails, 'WP_CLI::log' );
+			Helpers\scrub_sensitive_data();
 		}
 
 		if ( in_array( 'comments', $modes, true ) ) {
 			Helpers\scrub_comments( 'WP_CLI::log' );
+		}
+
+		if ( null !== $config ) {
+			$this->from_config( $config, $assoc_args );
 		}
 
 		// Flush the cache.
@@ -125,6 +126,12 @@ class Command extends WP_CLI_Command {
 	 *
 	 * [--ignore-size-limit]
 	 * : Ignore the database size limit.
+	 *
+	 * [--config=<file>]
+	 * : Path to the JSON config file. A relative path is relative to wp-content/. An absolute path is used as is. Defaults to wp-scrubber.json in wp-content/.
+	 *
+	 * [--ignore-config]
+	 * : Do not use the wp-scrubber.json file in wp-content/.
 	 *
 	 * [--ignore-db-errors]
 	 * : Ignore scrubbing errors during runtime.
@@ -151,6 +158,15 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-size-limit]
 	 * : Ignore the database size limit.
 	 *
+	 * [--config=<file>]
+	 * : Path to the JSON config file. A relative path is relative to wp-content/. An absolute path is used as is. Defaults to wp-scrubber.json in wp-content/.
+	 *
+	 * [--ignore-config]
+	 * : Do not use the wp-scrubber.json file in wp-content/.
+	 *
+	 * [--ignore-db-errors]
+	 * : Ignore scrubbing errors during runtime.
+	 *
 	 * @param string[]                   $args       Positional arguments passed to the command.
 	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
@@ -167,6 +183,15 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-size-limit]
 	 * : Ignore the database size limit.
 	 *
+	 * [--config=<file>]
+	 * : Path to the JSON config file. A relative path is relative to wp-content/. An absolute path is used as is. Defaults to wp-scrubber.json in wp-content/.
+	 *
+	 * [--ignore-config]
+	 * : Do not use the wp-scrubber.json file in wp-content/.
+	 *
+	 * [--ignore-db-errors]
+	 * : Ignore scrubbing errors during runtime.
+	 *
 	 * @param string[]                   $args       Positional arguments passed to the command.
 	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
@@ -176,33 +201,38 @@ class Command extends WP_CLI_Command {
 	}
 
 	/**
-	 * Run scrubbing functions defined in json config file.
+	 * Get the path to the JSON config file.
 	 *
-	 * ## OPTIONS
-	 *
-	 * [<path>]
-	 * : Path to the JSON config file relative to wp-content/ - Defaults to wp-scrubber.json
-	 *
-	 * @param string[]                        $args       Positional arguments passed to the command.
 	 * @param array<string, string|bool|null> $assoc_args Associative arguments passed to the command.
-	 * @return void
+	 * @return string
 	 */
-	protected function from_config( array $args, array $assoc_args ): void {
-		/** @var \wpdb $wpdb */
-		global $wpdb;
-
+	protected function get_config_path( array $assoc_args ): string {
 		$config_file = 'wp-scrubber.json';
 
-		if ( ! empty( $args[0] ) ) {
-			$config_file = sanitize_text_field( $args[0] );
-
-			if ( '/' === substr( $config_file, 0, 1 ) ) {
-				$config_file = substr( $config_file, 1 );
+		if ( isset( $assoc_args['config'] ) ) {
+			if ( ! is_string( $assoc_args['config'] ) || '' === trim( $assoc_args['config'] ) ) {
+				WP_CLI::error( 'The --config option needs a file path, for example --config=wp-scrubber.json.' );
 			}
+
+			$config_file = trim( $assoc_args['config'] );
 		}
 
-		$config_path = trailingslashit( WP_CONTENT_DIR ) . $config_file;
-		$show_errors = empty( $assoc_args['ignore-db-errors'] );
+		if ( path_is_absolute( $config_file ) ) {
+			return $config_file;
+		}
+
+		return trailingslashit( WP_CONTENT_DIR ) . $config_file;
+	}
+
+	/**
+	 * Load and validate the JSON config file.
+	 *
+	 * @param array<string, string|bool|null> $assoc_args Associative arguments passed to the command.
+	 * @return object
+	 * @phpstan-return Config
+	 */
+	protected function load_config( array $assoc_args ): object {
+		$config_path = $this->get_config_path( $assoc_args );
 
 		if ( ! file_exists( $config_path ) ) {
 			WP_CLI::error( 'File does not exist: ' . $config_path );
@@ -216,7 +246,6 @@ class Command extends WP_CLI_Command {
 
 		if ( ! $config instanceof \stdClass ) {
 			WP_CLI::error( 'Config file is not a JSON object: ' . $config_path );
-			return;
 		}
 
 		$validation    = new JSONValidation( $config );
@@ -230,6 +259,22 @@ class Command extends WP_CLI_Command {
 		}
 
 		/** @var Config $config */
+		return $config;
+	}
+
+	/**
+	 * Run the scrubbing rules from a loaded config.
+	 *
+	 * @param object                          $config     Config object.
+	 * @phpstan-param Config $config
+	 * @param array<string, string|bool|null> $assoc_args Associative arguments passed to the command.
+	 * @return void
+	 */
+	protected function from_config( object $config, array $assoc_args ): void {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		$show_errors = empty( $assoc_args['ignore-db-errors'] );
 
 		if ( is_multisite() ) {
 			/** @var numeric-string[] $blog_ids */

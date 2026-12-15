@@ -79,6 +79,11 @@ class JSONScrubber {
 		}
 
 		foreach ( $this->config->post_types as $post_type ) {
+			if ( isset( $post_type->action ) && 'delete' === $post_type->action ) {
+				$this->delete_posts_of_post_type( $post_type->name );
+				continue;
+			}
+
 			$post_ids = Helpers\get_all_post_ids_of_post_type( $post_type->name );
 			$progress = \WP_CLI\Utils\make_progress_bar( "Scrubbing {$post_type->name} posts", count( $post_ids ) );
 
@@ -108,6 +113,128 @@ class JSONScrubber {
 			}
 
 			$progress->finish();
+		}
+	}
+
+	/**
+	 * Delete every post of a post type with SQL, in batches.
+	 *
+	 * @param string $post_type The post type.
+	 */
+	protected function delete_posts_of_post_type( string $post_type ) {
+		global $wpdb;
+
+		if ( ! post_type_exists( $post_type ) ) {
+			WP_CLI::warning( "Post type {$post_type} is not registered. Its posts are deleted, but their term relationships are kept and term counts are not updated." );
+		}
+
+		$total      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s", $post_type ) );
+		$progress   = \WP_CLI\Utils\make_progress_bar( "Deleting {$post_type} posts", $total );
+		$taxonomies = get_object_taxonomies( $post_type );
+		$terms      = [];
+		$last_id    = 0;
+
+		while ( true ) {
+			$post_ids = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND ID > %d ORDER BY ID ASC LIMIT 1000", $post_type, $last_id ) ) );
+
+			if ( empty( $post_ids ) ) {
+				break;
+			}
+
+			if ( 0 < $last_id ) {
+				usleep( 100 );
+			}
+
+			$last_id = end( $post_ids );
+			$post_in = implode( ',', $post_ids );
+
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$revision_ids = array_map( 'intval', $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'revision' AND post_parent IN ({$post_in})" ) );
+			$ids_in       = implode( ',', array_merge( $post_ids, $revision_ids ) );
+			$tt_ids       = [];
+
+			if ( ! empty( $taxonomies ) ) {
+				$tax_in = implode( ',', array_fill( 0, count( $taxonomies ), '%s' ) );
+
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+				$rows = $wpdb->get_results( $wpdb->prepare( "SELECT DISTINCT tt.term_taxonomy_id, tt.taxonomy FROM {$wpdb->term_relationships} tr INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id WHERE tr.object_id IN ({$ids_in}) AND tt.taxonomy IN ({$tax_in})", $taxonomies ) );
+
+				foreach ( $rows as $row ) {
+					$tt_id                             = (int) $row->term_taxonomy_id;
+					$tt_ids[]                          = $tt_id;
+					$terms[ $row->taxonomy ][ $tt_id ] = $tt_id;
+				}
+			}
+
+			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+			$results = [
+				$wpdb->query( "UPDATE {$wpdb->posts} SET post_parent = 0 WHERE post_type = 'attachment' AND post_parent IN ({$post_in})" ),
+				$wpdb->query( "DELETE FROM {$wpdb->commentmeta} WHERE comment_id IN (SELECT comment_ID FROM {$wpdb->comments} WHERE comment_post_ID IN ({$ids_in}))" ),
+				$wpdb->query( "DELETE FROM {$wpdb->comments} WHERE comment_post_ID IN ({$ids_in})" ),
+				$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ({$ids_in})" ),
+			];
+
+			if ( ! empty( $tt_ids ) ) {
+				$results[] = $wpdb->query( "DELETE FROM {$wpdb->term_relationships} WHERE object_id IN ({$ids_in}) AND term_taxonomy_id IN (" . implode( ',', $tt_ids ) . ')' );
+			}
+
+			$results[] = $wpdb->query( "DELETE FROM {$wpdb->posts} WHERE ID IN ({$ids_in})" );
+			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+
+			if ( $this->show_errors && in_array( false, $results, true ) ) {
+				WP_CLI::error( "Unable to delete {$post_type} posts." );
+			}
+
+			$progress->tick( count( $post_ids ) );
+		}
+
+		$this->recount_terms( $terms );
+
+		$progress->finish();
+	}
+
+	/**
+	 * Recount terms with SQL, like _update_post_term_count() but without hooks.
+	 *
+	 * @param array $terms Term taxonomy IDs, keyed by taxonomy.
+	 */
+	protected function recount_terms( array $terms ) {
+		global $wpdb;
+
+		foreach ( $terms as $taxonomy => $tt_ids ) {
+			$taxonomy_object = get_taxonomy( $taxonomy );
+			$object_types    = [];
+
+			foreach ( (array) $taxonomy_object->object_type as $object_type ) {
+				$object_types[] = explode( ':', $object_type )[0];
+			}
+
+			$object_types = array_values( array_unique( $object_types ) );
+			$post_types   = array_values( array_diff( $object_types, [ 'attachment' ] ) );
+			$counts       = [];
+
+			if ( '_update_generic_term_count' === $taxonomy_object->update_count_callback || count( array_filter( $object_types, 'post_type_exists' ) ) !== count( $object_types ) ) {
+				$counts[] = "SELECT COUNT(*) FROM {$wpdb->term_relationships} tr WHERE tr.term_taxonomy_id = tt.term_taxonomy_id";
+
+			} else {
+				if ( ! empty( $post_types ) ) {
+					$types_in = implode( ',', array_fill( 0, count( $post_types ), '%s' ) );
+
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+					$counts[] = $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->term_relationships} tr INNER JOIN {$wpdb->posts} p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_status = 'publish' AND p.post_type IN ({$types_in})", $post_types );
+				}
+
+				if ( in_array( 'attachment', $object_types, true ) ) {
+					$counts[] = "SELECT COUNT(*) FROM {$wpdb->term_relationships} tr INNER JOIN {$wpdb->posts} p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_type = 'attachment' AND ( p.post_status = 'publish' OR ( p.post_status = 'inherit' AND p.post_parent > 0 AND ( SELECT p2.post_status FROM {$wpdb->posts} p2 WHERE p2.ID = p.post_parent ) = 'publish' ) )";
+				}
+			}
+
+			$count_sql = '(' . implode( ') + (', $counts ) . ')';
+
+			foreach ( array_chunk( array_values( $tt_ids ), 1000 ) as $chunk ) {
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+				$wpdb->query( "UPDATE {$wpdb->term_taxonomy} tt SET tt.count = {$count_sql} WHERE tt.term_taxonomy_id IN (" . implode( ',', $chunk ) . ')' );
+			}
 		}
 	}
 
@@ -151,22 +278,142 @@ class JSONScrubber {
 		$progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing options', count( $this->config->options ) );
 
 		foreach ( $this->config->options as $option ) {
+			foreach ( $this->get_option_names( $option->name ) as $option_name ) {
+				if ( 'clear_fields' === $option->action ) {
+					$this->clear_option_fields( $option_name, $option->fields );
 
-			if ( 'remove' === $option->action ) {
-				$wpdb->delete( $wpdb->options, [ 'option_name' => $option->name ] );
+				} elseif ( 'remove' === $option->action ) {
+					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
 
-			} else {
-				$wpdb->update(
-					$wpdb->options,
-					[ 'option_value' => $this->get_field_data_by_action( $option ) ],
-					[ 'option_name' => $option->name ]
-				);
+				} else {
+					$wpdb->update(
+						$wpdb->options,
+						[ 'option_value' => $this->get_field_data_by_action( $option ) ],
+						[ 'option_name' => $option_name ]
+					);
+				}
 			}
 
 			$progress->tick();
 		}
 
 		$progress->finish();
+	}
+
+	/**
+	 * Get the option names that match a rule name.
+	 *
+	 * A name that contains `%` is a LIKE pattern where `%` is the only wildcard. Any other name matches itself.
+	 *
+	 * @param string $name Option name or pattern.
+	 *
+	 * @return array Option names.
+	 */
+	protected function get_option_names( string $name ) {
+		global $wpdb;
+
+		if ( false === strpos( $name, '%' ) ) {
+			return [ $name ];
+		}
+
+		$like = implode( '%', array_map( [ $wpdb, 'esc_like' ], explode( '%', $name ) ) );
+
+		return $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
+	/**
+	 * Clear fields inside a serialized or JSON option value and keep the rest.
+	 *
+	 * @param string $option_name Option name.
+	 * @param array  $fields      Keys to set to an empty string at any depth.
+	 */
+	protected function clear_option_fields( string $option_name, array $fields ) {
+		global $wpdb;
+
+		$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option_name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		if ( ! is_string( $value ) ) {
+			return;
+		}
+
+		$serialized = is_serialized( $value );
+		$data       = $serialized ? unserialize( $value, [ 'allowed_classes' => [ 'stdClass' ] ] ) : json_decode( $value ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+
+		if ( $data instanceof \__PHP_Incomplete_Class ) {
+			$this->warn_unreadable_objects( $option_name );
+
+			return;
+		}
+
+		if ( ! is_array( $data ) && ! $data instanceof \stdClass ) {
+			return;
+		}
+
+		$changed    = false;
+		$incomplete = false;
+		$data       = $this->clear_fields( $data, $fields, $changed, $incomplete );
+
+		if ( $incomplete ) {
+			$this->warn_unreadable_objects( $option_name );
+		}
+
+		if ( ! $changed ) {
+			return;
+		}
+
+		$wpdb->update(
+			$wpdb->options,
+			[ 'option_value' => $serialized ? serialize( $data ) : wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION ) ], // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			[ 'option_name' => $option_name ]
+		);
+	}
+
+	/**
+	 * Warn that an option holds objects that clear_fields cannot read.
+	 *
+	 * @param string $option_name Option name.
+	 */
+	protected function warn_unreadable_objects( string $option_name ) {
+		WP_CLI::warning( "Option {$option_name} contains objects that clear_fields cannot read. Keys inside them were not cleared." );
+	}
+
+	/**
+	 * Set matching keys to an empty string at any depth.
+	 *
+	 * @param array|\stdClass $data       Decoded value.
+	 * @param array           $fields     Keys to clear.
+	 * @param bool            $changed    Set to true when a value changed.
+	 * @param bool            $incomplete Set to true when an unreadable object was skipped.
+	 *
+	 * @return array|\stdClass
+	 */
+	protected function clear_fields( $data, array $fields, bool &$changed = false, bool &$incomplete = false ) {
+		foreach ( $data as $key => $value ) {
+			if ( in_array( (string) $key, $fields, true ) ) {
+				if ( '' === $value ) {
+					continue;
+				}
+
+				$value   = '';
+				$changed = true;
+			} elseif ( is_array( $value ) || $value instanceof \stdClass ) {
+				$value = $this->clear_fields( $value, $fields, $changed, $incomplete );
+			} else {
+				if ( $value instanceof \__PHP_Incomplete_Class ) {
+					$incomplete = true;
+				}
+
+				continue;
+			}
+
+			if ( is_array( $data ) ) {
+				$data[ $key ] = $value;
+			} else {
+				$data->$key = $value;
+			}
+		}
+
+		return $data;
 	}
 
 	/**

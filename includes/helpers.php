@@ -26,22 +26,6 @@ function get_database_size(): int {
 }
 
 /**
- * Apply_filters wrapper in case it's not defined
- *
- * @param non-empty-string $hook_name The name of the filter hook.
- * @param mixed            $value     The value to filter.
- * @param mixed            ...$args   Additional parameters to pass to the callback functions.
- * @return mixed The filtered value after all hooked functions are applied to it.
- */
-function wp_scrubber_apply_filters( string $hook_name, mixed $value, mixed ...$args ): mixed {
-	if ( function_exists( 'apply_filters' ) ) {
-		return apply_filters( $hook_name, $value, ...$args );
-	}
-
-	return $value;
-}
-
-/**
  * Logging helper function
  *
  * @param string        $message Message to log
@@ -119,6 +103,11 @@ function scrub_users( array $allowed_domains = [], array $allowed_emails = [], ?
 
 	$offset   = 0;
 	$user_ids = [];
+	$progress = null;
+
+	if ( class_exists( 'WP_CLI' ) ) {
+		$progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing users', (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->users}_temp" ) );
+	}
 
 	while ( true ) {
 		/** @var array<int, array{ID: string, user_login: string, user_email: string}>|null $users */
@@ -128,19 +117,23 @@ function scrub_users( array $allowed_domains = [], array $allowed_emails = [], ?
 			break;
 		}
 
-		if ( 1000 <= $offset ) {
-			usleep( 100 );
-		}
-
 		foreach ( $users as $user ) {
 			$user_id    = (int) $user['ID'];
 			$user_ids[] = $user_id;
 			$dummy_user = $dummy_users[ $user_id % 1000 ];
 
 			scrub_user( $user, $dummy_user, $allowed_domains, $allowed_emails );
+
+			if ( $progress ) {
+				$progress->tick();
+			}
 		}
 
 		$offset += 1000;
+	}
+
+	if ( $progress ) {
+		$progress->finish();
 	}
 
 	log( ' - Duplicating user meta table into temp table...', $logger );
@@ -150,13 +143,16 @@ function scrub_users( array $allowed_domains = [], array $allowed_emails = [], ?
 
 	// Just truncate user description and session tokens.
 	$wpdb->query( "UPDATE {$wpdb->usermeta}_temp SET meta_value='' WHERE meta_key='description' OR meta_key='session_tokens'" );
+	$wpdb->query( "DELETE FROM {$wpdb->usermeta}_temp WHERE meta_key IN ('_application_passwords','community-events-location','_new_email')" );
 
 	$user_ids_count = count( $user_ids );
-	for ( $i = 0; $i < $user_ids_count; $i++ ) {
-		if ( 1 < $i && 0 === $i % 1000 ) {
-			usleep( 100 );
-		}
+	$meta_progress  = null;
 
+	if ( class_exists( 'WP_CLI' ) ) {
+		$meta_progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing user meta', $user_ids_count );
+	}
+
+	for ( $i = 0; $i < $user_ids_count; $i++ ) {
 		$user_id = $user_ids[ $i ];
 
 		$dummy_user = $dummy_users[ $user_id % 1000 ];
@@ -187,6 +183,14 @@ function scrub_users( array $allowed_domains = [], array $allowed_emails = [], ?
 				$user_id
 			)
 		);
+
+		if ( $meta_progress ) {
+			$meta_progress->tick();
+		}
+	}
+
+	if ( $meta_progress ) {
+		$meta_progress->finish();
 	}
 
 	if ( $replace_tables ) {
@@ -197,6 +201,43 @@ function scrub_users( array $allowed_domains = [], array $allowed_emails = [], ?
 		$wpdb->query( "RENAME TABLE {$wpdb->usermeta}_temp TO {$wpdb->usermeta}" );
 		$wpdb->query( "RENAME TABLE {$wpdb->users}_temp TO {$wpdb->users}" );
 	}
+}
+
+/**
+ * Scrub sensitive Core options
+ *
+ * @return void
+ */
+function scrub_sensitive_data() {
+	global $wpdb;
+
+	if ( ! is_multisite() ) {
+		scrub_site_options();
+		return;
+	}
+
+	$wpdb->update( $wpdb->sitemeta, [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
+	$wpdb->query( "DELETE FROM {$wpdb->sitemeta} WHERE meta_key IN ('network_admin_hash','new_admin_email')" );
+	$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
+	$wpdb->query( "TRUNCATE TABLE {$wpdb->signups}" );
+
+	foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
+		switch_to_blog( $blog_id );
+		scrub_site_options();
+		restore_current_blog();
+	}
+}
+
+/**
+ * Replace the admin email and remove pending admin email changes on the current site
+ *
+ * @return void
+ */
+function scrub_site_options() {
+	global $wpdb;
+
+	$wpdb->update( $wpdb->options, [ 'option_value' => 'admin@example.com' ], [ 'option_name' => 'admin_email' ] );
+	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name IN ('new_admin_email','adminhash')" );
 }
 
 /**
@@ -213,8 +254,6 @@ function scrub_user( array $user, array $dummy_user, array $allowed_domains = []
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	$scrub_user = true;
-
 	if ( ! should_scrub_user( $user, $allowed_domains, $allowed_emails ) ) {
 		return false;
 	}
@@ -225,7 +264,7 @@ function scrub_user( array $user, array $dummy_user, array $allowed_domains = []
 	 * wp_generate_password() could potentially have performance
 	 * issues on sites with a large user base.
 	 */
-	$password = wp_scrubber_apply_filters( 'wp_scrubber_scrubbed_password', false );
+	$password = apply_filters( 'wp_scrubber_scrubbed_password', false );
 	if ( false === $password ) {
 		$password = wp_hash_password( wp_generate_password() );
 	}
@@ -257,8 +296,7 @@ function should_scrub_user( array $user, array $allowed_domains = [], array $all
 	$scrub = true;
 
 	// Check if the user is part of list of allowed email domains.
-	/** @var string[] $allowed_email_domains */
-	$allowed_email_domains = wp_scrubber_apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains );
+	$allowed_email_domains = apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains );
 
 	foreach ( $allowed_email_domains as $domain ) {
 		if ( str_contains( $user['user_email'], '@' . $domain ) ) {
@@ -267,15 +305,14 @@ function should_scrub_user( array $user, array $allowed_domains = [], array $all
 	}
 
 	// Check if the user has been specifically allowed.
-	/** @var string[] $allowed_emails */
-	$allowed_emails = wp_scrubber_apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails );
+	$allowed_emails = apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails );
 	foreach ( $allowed_emails as $email ) {
 		if ( $user['user_email'] === $email ) {
 			$scrub = false;
 		}
 	}
 
-	return (bool) wp_scrubber_apply_filters( 'wp_scrubber_should_scrub_user', $scrub, $user );
+	return apply_filters( 'wp_scrubber_should_scrub_user', $scrub, $user );
 }
 
 /**
@@ -295,7 +332,7 @@ function get_dummy_users(): array {
 			return $users;
 		}
 
-		$line = fgetcsv( $file );
+		$line = fgetcsv( $file, null, ',', '"', '\\' );
 		while ( false !== $line ) {
 
 			$user = [
@@ -307,7 +344,7 @@ function get_dummy_users(): array {
 
 			$users[] = $user;
 
-			$line = fgetcsv( $file );
+			$line = fgetcsv( $file, null, ',', '"', '\\' );
 		}
 
 		fclose( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions

@@ -17,12 +17,9 @@
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Update URI:        https://github.com/10up/wp-scrubber
  * Text Domain:       wp-scrubber
- * Domain Path:       /languages
  */
 
 // Useful global constants.
-define( 'TENUP_WP_SCRUBBER_VERSION', '1.0.3' );
-define( 'TENUP_WP_SCRUBBER_URL', plugin_dir_url( __FILE__ ) );
 define( 'TENUP_WP_SCRUBBER_PATH', plugin_dir_path( __FILE__ ) );
 define( 'TENUP_WP_SCRUBBER_INC', TENUP_WP_SCRUBBER_PATH . 'includes/' );
 
