@@ -30,21 +30,53 @@ class JSONScrubber {
 	protected $show_errors;
 
 	/**
+	 * Count the rows each rule would change instead of changing them.
+	 *
+	 * @var bool
+	 */
+	protected $dry_run;
+
+	/**
+	 * Dry run report rows.
+	 *
+	 * @var array
+	 */
+	protected $plan = [];
+
+	/**
 	 * Constructor.
 	 *
 	 * @param object $config JSON config.
 	 * @param bool   $show_errors Show DB errors.
+	 * @param bool   $dry_run     Count the rows each rule would change instead of changing them.
 	 */
-	public function __construct( $config, $show_errors = true ) {
+	public function __construct( $config, $show_errors = true, $dry_run = false ) {
 		$this->config      = $config;
 		$this->show_errors = $show_errors;
+		$this->dry_run     = $dry_run;
+	}
+
+	/**
+	 * Get the dry run report rows.
+	 *
+	 * @return array Report rows with table, name, action and rows.
+	 */
+	public function get_plan() {
+		return $this->plan;
 	}
 
 	/**
 	 * Scrub user data.
 	 */
 	public function scrub_users() {
+		global $wpdb;
+
 		if ( empty( $this->config->user_data ) ) {
+			return;
+		}
+
+		if ( $this->dry_run ) {
+			$this->plan_object( $this->config->user_data, 'user', "SELECT ID FROM {$wpdb->users}" );
 			return;
 		}
 
@@ -68,6 +100,8 @@ class JSONScrubber {
 	 * Scrub post types.
 	 */
 	public function scrub_post_types() {
+		global $wpdb;
+
 		if ( empty( $this->config->post_types ) ) {
 			return;
 		}
@@ -75,6 +109,11 @@ class JSONScrubber {
 		foreach ( $this->config->post_types as $post_type ) {
 			if ( isset( $post_type->action ) && 'delete' === $post_type->action ) {
 				$this->delete_posts_of_post_type( $post_type->name );
+				continue;
+			}
+
+			if ( $this->dry_run ) {
+				$this->plan_object( $post_type, 'post', $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s", $post_type->name ) );
 				continue;
 			}
 
@@ -123,9 +162,10 @@ class JSONScrubber {
 		}
 
 		$total      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s", $post_type ) );
-		$progress   = \WP_CLI\Utils\make_progress_bar( "Deleting {$post_type} posts", $total );
+		$progress   = $this->dry_run ? null : \WP_CLI\Utils\make_progress_bar( "Deleting {$post_type} posts", $total );
 		$taxonomies = get_object_taxonomies( $post_type );
 		$terms      = [];
+		$plan       = [];
 		$last_id    = 0;
 
 		while ( true ) {
@@ -154,23 +194,41 @@ class JSONScrubber {
 				}
 			}
 
-			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-			$results = [
-				$wpdb->query( "UPDATE {$wpdb->posts} SET post_parent = 0 WHERE post_type = 'attachment' AND post_parent IN ({$post_in})" ),
-				$wpdb->query( "DELETE FROM {$wpdb->commentmeta} WHERE comment_id IN (SELECT comment_ID FROM {$wpdb->comments} WHERE comment_post_ID IN ({$ids_in}))" ),
-				$wpdb->query( "DELETE FROM {$wpdb->comments} WHERE comment_post_ID IN ({$ids_in})" ),
-				$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ({$ids_in})" ),
+			$tr_from    = "{$wpdb->term_relationships} tr INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id";
+			$statements = [
+				[ $wpdb->posts, 'post_parent', 'replace', "UPDATE {$wpdb->posts} SET post_parent = 0", $wpdb->posts, "post_type = 'attachment' AND post_parent IN ({$post_in})" ],
+				[ $wpdb->commentmeta, '*', 'delete', "DELETE FROM {$wpdb->commentmeta}", $wpdb->commentmeta, "comment_id IN (SELECT comment_ID FROM {$wpdb->comments} WHERE comment_post_ID IN ({$ids_in}))" ],
+				[ $wpdb->comments, '*', 'delete', "DELETE FROM {$wpdb->comments}", $wpdb->comments, "comment_post_ID IN ({$ids_in})" ],
+				[ $wpdb->postmeta, '*', 'delete', "DELETE FROM {$wpdb->postmeta}", $wpdb->postmeta, "post_id IN ({$ids_in})" ],
+				[ $wpdb->term_relationships, '*', 'delete', "DELETE tr FROM {$tr_from}", $tr_from, "tr.object_id IN ({$ids_in}) AND tt.taxonomy <> 'link_category'" ],
+				[ $wpdb->posts, '*', 'delete', "DELETE FROM {$wpdb->posts}", $wpdb->posts, "ID IN ({$ids_in})" ],
 			];
+			$results    = [];
 
-			$results[] = $wpdb->query( "DELETE tr FROM {$wpdb->term_relationships} tr INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id WHERE tr.object_id IN ({$ids_in}) AND tt.taxonomy <> 'link_category'" );
-			$results[] = $wpdb->query( "DELETE FROM {$wpdb->posts} WHERE ID IN ({$ids_in})" );
-			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+			foreach ( $statements as [ $table, $name, $action, $sql, $from, $where ] ) {
+				if ( $this->dry_run ) {
+					$rows                       = ( $plan[ "{$table} {$name}" ]['rows'] ?? 0 ) + Helpers\count_rows( $from, $where );
+					$plan[ "{$table} {$name}" ] = Helpers\get_plan_row( $table, $name, $action, $rows );
+					continue;
+				}
+
+				$results[] = $wpdb->query( "{$sql} WHERE {$where}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			}
 
 			if ( $this->show_errors && in_array( false, $results, true ) ) {
 				WP_CLI::error( "Unable to delete {$post_type} posts." );
 			}
 
-			$progress->tick( count( $post_ids ) );
+			$progress?->tick( count( $post_ids ) );
+		}
+
+		if ( $this->dry_run ) {
+			if ( ! empty( $terms ) ) {
+				$plan[] = Helpers\get_plan_row( $wpdb->term_taxonomy, 'count', 'replace', array_sum( array_map( 'count', $terms ) ) );
+			}
+
+			$this->plan = array_merge( $this->plan, array_values( $plan ) );
+			return;
 		}
 
 		$this->recount_terms( $terms );
@@ -227,11 +285,18 @@ class JSONScrubber {
 	 * Scrub taxonomies.
 	 */
 	public function scrub_taxonomies() {
+		global $wpdb;
+
 		if ( empty( $this->config->taxonomies ) ) {
 			return;
 		}
 
 		foreach ( $this->config->taxonomies as $taxonomy ) {
+			if ( $this->dry_run ) {
+				$this->plan_object( $taxonomy, 'term', $wpdb->prepare( "SELECT term_id FROM {$wpdb->term_taxonomy} WHERE taxonomy = %s", $taxonomy->name ) );
+				continue;
+			}
+
 			$term_ids = Helpers\get_all_term_ids_of_taxonomy( $taxonomy->name );
 			$progress = \WP_CLI\Utils\make_progress_bar( "Scrubbing {$taxonomy->name} terms", count( $term_ids ) );
 
@@ -259,12 +324,17 @@ class JSONScrubber {
 			return;
 		}
 
-		$progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing options', count( $this->config->options ) );
+		$progress = $this->dry_run ? null : \WP_CLI\Utils\make_progress_bar( 'Scrubbing options', count( $this->config->options ) );
 
 		foreach ( $this->config->options as $option ) {
+			$rows = 0;
+
 			foreach ( $this->get_option_names( $option->name ) as $option_name ) {
 				if ( 'clear_fields' === $option->action ) {
-					$this->clear_option_fields( $option_name, $option->fields );
+					$rows += (int) $this->clear_option_fields( $option_name, $option->fields );
+
+				} elseif ( $this->dry_run ) {
+					$rows += Helpers\count_rows( $wpdb->options, $wpdb->prepare( 'option_name = %s', $option_name ) );
 
 				} elseif ( 'remove' === $option->action ) {
 					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
@@ -278,10 +348,14 @@ class JSONScrubber {
 				}
 			}
 
-			$progress->tick();
+			if ( $this->dry_run ) {
+				$this->plan[] = Helpers\get_plan_row( $wpdb->options, $option->name, $option->action, $rows );
+			}
+
+			$progress?->tick();
 		}
 
-		$progress->finish();
+		$progress?->finish();
 	}
 
 	/**
@@ -310,6 +384,8 @@ class JSONScrubber {
 	 *
 	 * @param string $option_name Option name.
 	 * @param array  $fields      Keys to set to an empty string at any depth.
+	 *
+	 * @return bool Whether the option changed, or would change on a dry run.
 	 */
 	protected function clear_option_fields( string $option_name, array $fields ) {
 		global $wpdb;
@@ -317,7 +393,7 @@ class JSONScrubber {
 		$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option_name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		if ( ! is_string( $value ) ) {
-			return;
+			return false;
 		}
 
 		$serialized = is_serialized( $value );
@@ -326,11 +402,11 @@ class JSONScrubber {
 		if ( $data instanceof \__PHP_Incomplete_Class ) {
 			$this->warn_unreadable_objects( $option_name );
 
-			return;
+			return false;
 		}
 
 		if ( ! is_array( $data ) && ! $data instanceof \stdClass ) {
-			return;
+			return false;
 		}
 
 		$changed    = false;
@@ -341,11 +417,11 @@ class JSONScrubber {
 			$this->warn_unreadable_objects( $option_name );
 		}
 
-		if ( ! $changed ) {
-			return;
+		if ( ! $changed || $this->dry_run ) {
+			return $changed;
 		}
 
-		$wpdb->update(
+		return false !== $wpdb->update(
 			$wpdb->options,
 			[ 'option_value' => $serialized ? serialize( $data ) : wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION ) ], // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
 			[ 'option_name' => $option_name ]
@@ -411,11 +487,16 @@ class JSONScrubber {
 		}
 
 		foreach ( $this->config->custom_tables as $table ) {
-			$name = $table->name;
+			$name = $this->get_table_name( $table->name );
 
-			// For multisite, replace the table prefix, otherwise we need to list all tables for all sites and that's a pain.
-			if ( str_starts_with( $name, 'wp_' ) ) {
-				$name = preg_replace( '/^wp_/', $wpdb->prefix, $name );
+			if ( $this->dry_run ) {
+				$rows = Helpers\count_rows( $name );
+
+				foreach ( $table->columns as $column ) {
+					$this->plan[] = Helpers\get_plan_row( $name, $column->name, $column->action, $rows );
+				}
+
+				continue;
 			}
 
 			$pk       = $table->primary_key;
@@ -449,19 +530,69 @@ class JSONScrubber {
 			return;
 		}
 
-		$progress = \WP_CLI\Utils\make_progress_bar( 'Truncating tables', count( $this->config->truncate_tables ) );
+		$progress = $this->dry_run ? null : \WP_CLI\Utils\make_progress_bar( 'Truncating tables', count( $this->config->truncate_tables ) );
 
 		foreach ( $this->config->truncate_tables as $table ) {
-			// For multisite, replace the table prefix, otherwise we need to list all tables for all sites and that's a pain.
-			if ( str_starts_with( $table, 'wp_' ) ) {
-				$table = preg_replace( '/^wp_/', $wpdb->prefix, $table );
+			$table = $this->get_table_name( $table );
+
+			if ( $this->dry_run ) {
+				$this->plan[] = Helpers\get_plan_row( $table, '*', 'truncate', Helpers\count_rows( $table ) );
+				continue;
 			}
 
 			$wpdb->query( "TRUNCATE TABLE {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL
 			$progress->tick();
 		}
 
-		$progress->finish();
+		$progress?->finish();
+	}
+
+	/**
+	 * Add the report rows for one user, post type or taxonomy rule.
+	 *
+	 * @param object $object_config Rule from the config.
+	 * @param string $object_type   One of user, post or term.
+	 * @param string $ids           SQL that selects the IDs of the objects the rule scrubs.
+	 */
+	protected function plan_object( object $object_config, string $object_type, string $ids ) {
+		global $wpdb;
+
+		[ $table, $pk ]              = $this->get_object_table( $object_type );
+		[ $meta_table, $object_key ] = $this->get_meta_table( $object_type );
+
+		$where = "{$pk} IN ({$ids})";
+
+		if ( 'post' === $object_type ) {
+			$where .= " OR ( post_type = 'revision' AND post_parent IN ({$ids}) )";
+		}
+
+		foreach ( $object_config->fields ?? [] as $field ) {
+			if ( 'term' === $object_type && 'description' === $field->name ) {
+				$this->plan[] = Helpers\get_plan_row( $wpdb->term_taxonomy, $field->name, $field->action, Helpers\count_rows( $wpdb->term_taxonomy, $wpdb->prepare( 'taxonomy = %s', $object_config->name ) ) );
+			} else {
+				$this->plan[] = Helpers\get_plan_row( $table, $field->name, $field->action, Helpers\count_rows( $table, $where ) );
+			}
+		}
+
+		foreach ( $object_config->meta_fields ?? [] as $meta_field ) {
+			$this->plan[] = Helpers\get_plan_row( $meta_table, $meta_field->name, $meta_field->action, Helpers\count_rows( $meta_table, $wpdb->prepare( 'meta_key = %s', $meta_field->name ) . " AND {$object_key} IN ({$ids})" ) );
+		}
+	}
+
+	/**
+	 * Replace the default table prefix with the current site prefix.
+	 *
+	 * @param string $name Table name.
+	 * @return string
+	 */
+	protected function get_table_name( $name ) {
+		global $wpdb;
+
+		if ( str_starts_with( $name, 'wp_' ) ) {
+			$name = preg_replace( '/^wp_/', $wpdb->prefix, $name );
+		}
+
+		return $name;
 	}
 
 	/**
@@ -478,24 +609,7 @@ class JSONScrubber {
 	protected function scrub_object_by_type( int $object_id, object $object_config, string $object_type ) {
 		global $wpdb;
 
-		switch ( $object_type ) {
-			case 'user':
-				$table = $wpdb->users;
-				$pk    = 'ID';
-				break;
-
-			case 'term':
-				$table = $wpdb->terms;
-				$pk    = 'term_id';
-				break;
-
-			case 'revision':
-			case 'post':
-			default:
-				$table = $wpdb->posts;
-				$pk    = 'ID';
-				break;
-		}
+		[ $table, $pk ] = $this->get_object_table( $object_type );
 
 		if ( ! empty( $object_config->fields ) ) {
 			$new_data = [];
@@ -553,23 +667,7 @@ class JSONScrubber {
 
 		$meta_key = $field_config->name;
 
-		switch ( $object_type ) {
-			case 'user':
-				$table      = $wpdb->usermeta;
-				$object_key = 'user_id';
-				break;
-
-			case 'term':
-				$table      = $wpdb->termmeta;
-				$object_key = 'term_id';
-				break;
-
-			case 'post':
-			default:
-				$table      = $wpdb->postmeta;
-				$object_key = 'post_id';
-				break;
-		}
+		[ $table, $object_key ] = $this->get_meta_table( $object_type );
 
 		if ( 'remove' === $field_config->action ) {
 			return false !== $wpdb->delete(
@@ -595,6 +693,50 @@ class JSONScrubber {
 					'meta_key'  => $meta_key,
 				]
 			);
+		}
+	}
+
+	/**
+	 * Get the table and primary key of an object type.
+	 *
+	 * @param string $object_type One of user, term, post or revision.
+	 *
+	 * @return array Table name and primary key.
+	 */
+	protected function get_object_table( string $object_type ) {
+		global $wpdb;
+
+		switch ( $object_type ) {
+			case 'user':
+				return [ $wpdb->users, 'ID' ];
+
+			case 'term':
+				return [ $wpdb->terms, 'term_id' ];
+
+			default:
+				return [ $wpdb->posts, 'ID' ];
+		}
+	}
+
+	/**
+	 * Get the meta table and object ID column of an object type.
+	 *
+	 * @param string $object_type One of user, term or post.
+	 *
+	 * @return array Meta table name and object ID column.
+	 */
+	protected function get_meta_table( string $object_type ) {
+		global $wpdb;
+
+		switch ( $object_type ) {
+			case 'user':
+				return [ $wpdb->usermeta, 'user_id' ];
+
+			case 'term':
+				return [ $wpdb->termmeta, 'term_id' ];
+
+			default:
+				return [ $wpdb->postmeta, 'post_id' ];
 		}
 	}
 
