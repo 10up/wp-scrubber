@@ -421,7 +421,6 @@ final class JSONValidationTest extends TestCase {
 								[
 									'name'   => 'secret',
 									'action' => 'clear_fields',
-									'fields' => [ 'api_key' ],
 								],
 							],
 						],
@@ -432,7 +431,8 @@ final class JSONValidationTest extends TestCase {
 
 		$errors = ( new JSONValidation( $config ) )->get_errors();
 
-		$this->assertContains( 'Invalid post_type meta_field configuration - Unknown action.', $errors );
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid post_type meta_field configuration - Unknown action.', $errors[0] );
 	}
 
 	/**
