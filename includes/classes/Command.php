@@ -76,7 +76,13 @@ class Command extends WP_CLI_Command {
 		}
 
 		if ( ! empty( $assoc_args['dry-run'] ) ) {
-			$this->report( Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails ), $assoc_args['format'] );
+			$plan = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails );
+
+			if ( $use_config ) {
+				$plan = array_merge( $plan, $this->from_config( $this->load_config( $assoc_args ), $assoc_args ) );
+			}
+
+			$this->report( $plan, $assoc_args['format'] );
 			return;
 		}
 
@@ -142,7 +148,7 @@ class Command extends WP_CLI_Command {
 	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
 	 *
 	 * [--format=<format>]
-	 * : Output format of the dry run report.
+	 * : Output format of the dry run report. Ignored without --dry-run.
 	 * ---
 	 * default: table
 	 * options:
@@ -185,7 +191,7 @@ class Command extends WP_CLI_Command {
 	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
 	 *
 	 * [--format=<format>]
-	 * : Output format of the dry run report.
+	 * : Output format of the dry run report. Ignored without --dry-run.
 	 * ---
 	 * default: table
 	 * options:
@@ -222,7 +228,7 @@ class Command extends WP_CLI_Command {
 	 * : Report the tables, columns, meta keys and options that would change, with row counts, and write nothing. Values are never shown.
 	 *
 	 * [--format=<format>]
-	 * : Output format of the dry run report.
+	 * : Output format of the dry run report. Ignored without --dry-run.
 	 * ---
 	 * default: table
 	 * options:
@@ -299,27 +305,41 @@ class Command extends WP_CLI_Command {
 	 *
 	 * @param object $config     Config object.
 	 * @param array  $assoc_args Associative arguments passed to the command.
-	 * @return void
+	 * @return array Dry run report rows.
 	 */
 	protected function from_config( $config, $assoc_args ) {
 		global $wpdb;
 
 		$show_errors = empty( $assoc_args['ignore-db-errors'] );
+		$dry_run     = ! empty( $assoc_args['dry-run'] );
+		$plan        = [];
 
 		if ( is_multisite() ) {
 			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
 			foreach ( $blog_ids as $blog_id ) {
 				switch_to_blog( $blog_id );
-				WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
-				$this->scrub_config( $config, $show_errors );
-				WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Finished scrubbing blog ' . get_home_url() . PHP_EOL . WP_CLI::colorize( '%n' ) );
+
+				if ( ! $dry_run ) {
+					WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
+				}
+
+				$plan = array_merge( $plan, $this->scrub_config( $config, $show_errors, $dry_run ) );
+
+				if ( ! $dry_run ) {
+					WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Finished scrubbing blog ' . get_home_url() . PHP_EOL . WP_CLI::colorize( '%n' ) );
+				}
+
 				restore_current_blog();
 			}
 		} else {
-			$this->scrub_config( $config, $show_errors );
+			$plan = $this->scrub_config( $config, $show_errors, $dry_run );
 		}
 
-		WP_CLI::success( 'Scrubbing complete!' );
+		if ( ! $dry_run ) {
+			WP_CLI::success( 'Scrubbing complete!' );
+		}
+
+		return $plan;
 	}
 
 	/**
@@ -327,39 +347,19 @@ class Command extends WP_CLI_Command {
 	 *
 	 * @param object $config      Config object.
 	 * @param bool   $show_errors Show errors.
+	 * @param bool   $dry_run     Count the rows each rule would change instead of changing them.
+	 * @return array Dry run report rows.
 	 */
-	protected function scrub_config( $config, $show_errors ) {
-		$scrubber = new JSONScrubber( $config, $show_errors );
+	protected function scrub_config( $config, $show_errors, $dry_run = false ) {
+		$scrubber = new JSONScrubber( $config, $show_errors, $dry_run );
 		$scrubber->scrub_users();
 		$scrubber->scrub_post_types();
 		$scrubber->scrub_taxonomies();
 		$scrubber->scrub_options();
 		$scrubber->scrub_custom_tables();
 		$scrubber->truncate_tables();
-	}
 
-	/**
-	 * Get what the config would change on every site, without changing anything.
-	 *
-	 * @param object $config Config object.
-	 * @return array
-	 */
-	protected function get_config_plan( $config ) {
-		global $wpdb;
-
-		if ( ! is_multisite() ) {
-			return ( new JSONScrubber( $config ) )->get_plan();
-		}
-
-		$plan = [];
-
-		foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
-			switch_to_blog( $blog_id );
-			$plan = array_merge( $plan, ( new JSONScrubber( $config ) )->get_plan() );
-			restore_current_blog();
-		}
-
-		return $plan;
+		return $scrubber->get_plan();
 	}
 
 	/**

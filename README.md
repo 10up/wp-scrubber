@@ -75,7 +75,7 @@ wp cache flush --network
    * ex: `wp scrub all --ignore-config`
  * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config.
    * ex: `wp scrub all --dry-run`
- * `--format` - Output format of the dry run report, `table` or `json`.
+ * `--format` - Output format of the dry run report, `table` or `json`. Ignored without `--dry-run`.
    * ex: `wp scrub all --dry-run --format=json`
 
 ## Database Size Limit

@@ -190,4 +190,112 @@ class CommandTest extends TestCase {
 			'empty value' => [ '' ],
 		];
 	}
+
+	/**
+	 * Test that a dry run reports the default plan and the config plan, and skips the scrub and its checks.
+	 */
+	public function test_dry_run_reports_default_and_config_plan_without_scrubbing() {
+		global $wpdb;
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->comments    = 'wp_comments';
+		$wpdb->commentmeta = 'wp_commentmeta';
+
+		$wpdb->shouldReceive( 'get_var' )->with( 'SELECT COUNT(*) FROM wp_comments' )->andReturn( '3' );
+		$wpdb->shouldReceive( 'get_var' )->with( 'SELECT COUNT(*) FROM wp_commentmeta' )->andReturn( '8' );
+		$wpdb->shouldNotReceive( 'query', 'update', 'delete', 'insert' );
+
+		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
+			function ( $args, $defaults ) {
+				return array_merge( $defaults, $args );
+			}
+		);
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+		WP_Mock::userFunction( 'wp_get_environment_type' )->never();
+		WP_Mock::userFunction( 'wp_cache_flush' )->never();
+
+		$config_row = [
+			'table'  => 'wp_logs',
+			'name'   => '*',
+			'action' => 'truncate',
+			'rows'   => 40,
+		];
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'load_config', 'from_config', 'report' ] )
+			->getMock();
+
+		$command->expects( $this->once() )->method( 'load_config' )->willReturn( (object) [] );
+		$command->expects( $this->once() )
+			->method( 'from_config' )
+			->with( (object) [], $this->callback( fn( $assoc_args ) => true === $assoc_args['dry-run'] ) )
+			->willReturn( [ $config_row ] );
+
+		$command->expects( $this->once() )
+			->method( 'report' )
+			->with(
+				[
+					[
+						'table'  => 'wp_comments',
+						'name'   => '*',
+						'action' => 'truncate',
+						'rows'   => 3,
+					],
+					[
+						'table'  => 'wp_commentmeta',
+						'name'   => '*',
+						'action' => 'truncate',
+						'rows'   => 8,
+					],
+					$config_row,
+				],
+				'json'
+			);
+
+		$command->comments(
+			[],
+			[
+				'config'  => 'wp-scrubber.json',
+				'dry-run' => true,
+				'format'  => 'json',
+			]
+		);
+	}
+
+	/**
+	 * Test that a dry run of the config runs the same per-site loop, returns every site's rows and prints nothing.
+	 */
+	public function test_from_config_dry_run_returns_plan_for_every_site() {
+		global $wpdb;
+
+		$wpdb        = Mockery::mock( 'WPDB' );
+		$wpdb->blogs = 'wp_blogs';
+		$wpdb->shouldReceive( 'get_col' )->once()->with( 'SELECT blog_id FROM wp_blogs' )->andReturn( [ '1', '2' ] );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'switch_to_blog' )->twice();
+		WP_Mock::userFunction( 'restore_current_blog' )->twice();
+
+		$logger = Mockery::mock();
+		$logger->shouldNotReceive( 'info', 'success' );
+		WP_CLI::set_logger( $logger );
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'scrub_config' ] )
+			->getMock();
+
+		$command->expects( $this->exactly( 2 ) )
+			->method( 'scrub_config' )
+			->with( (object) [], true, true )
+			->willReturnOnConsecutiveCalls( [ [ 'wp_options' ] ], [ [ 'wp_2_options' ] ] );
+
+		$method = new ReflectionMethod( $command, 'from_config' );
+		$method->setAccessible( true );
+
+		$this->assertSame( [ [ 'wp_options' ], [ 'wp_2_options' ] ], $method->invoke( $command, (object) [], [ 'dry-run' => true ] ) );
+	}
 }

@@ -7,6 +7,8 @@
 
 use WP_Mock\Tools\TestCase;
 
+use function TenUpWPScrubber\Helpers\get_default_plan;
+use function TenUpWPScrubber\Helpers\scrub_comments;
 use function TenUpWPScrubber\Helpers\scrub_sensitive_data;
 use function TenUpWPScrubber\Helpers\scrub_users;
 
@@ -123,6 +125,255 @@ class HelpersTest extends TestCase {
 
 		scrub_sensitive_data();
 
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Mock $wpdb for the dry run plan and count the rows each query asks for.
+	 *
+	 * @param array $counts Row count by query.
+	 * @return void
+	 */
+	private function mock_plan_wpdb( $counts ) {
+		global $wpdb;
+
+		$wpdb                   = Mockery::mock( 'wpdb' );
+		$wpdb->users            = 'wp_users';
+		$wpdb->usermeta         = 'wp_usermeta';
+		$wpdb->options          = 'wp_options';
+		$wpdb->comments         = 'wp_comments';
+		$wpdb->commentmeta      = 'wp_commentmeta';
+		$wpdb->sitemeta         = 'wp_sitemeta';
+		$wpdb->registration_log = 'wp_registration_log';
+		$wpdb->signups          = 'wp_signups';
+		$wpdb->blogs            = 'wp_blogs';
+
+		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
+			function ( $query, ...$args ) {
+				return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+			}
+		);
+		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
+			function ( $query ) use ( $counts ) {
+				return $counts[ $query ] ?? '0';
+			}
+		);
+		$wpdb->shouldNotReceive( 'query', 'update', 'delete', 'insert' );
+	}
+
+	/**
+	 * Test that the user plan reads users in batches of 1,000 and lists every column and meta key the user scrub changes.
+	 */
+	public function test_get_default_plan_users() {
+		global $wpdb;
+
+		$this->mock_plan_wpdb(
+			[
+				"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = 'description'" => '4',
+				"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = 'first_name'" => '1001',
+				"SELECT COUNT(*) FROM wp_options WHERE option_name = 'admin_email'" => '1',
+			]
+		);
+
+		$batch = [];
+		for ( $i = 1; $i <= 1000; $i++ ) {
+			$batch[] = [
+				'ID'         => $i,
+				'user_login' => "user{$i}",
+				'user_email' => "user{$i}@example.org",
+			];
+		}
+
+		$wpdb->shouldReceive( 'get_results' )
+			->times( 3 )
+			->andReturn(
+				$batch,
+				[
+					[
+						'ID'         => 1001,
+						'user_login' => 'staff',
+						'user_email' => 'staff@10up.com',
+					],
+				],
+				[]
+			);
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$plan = get_default_plan( [ 'users' ], [ '10up.com' ] );
+
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users LIMIT 1000 OFFSET 0', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users LIMIT 1000 OFFSET 1000', 'ARRAY_A' );
+		$wpdb->shouldHaveReceived( 'get_results' )->with( 'SELECT ID, user_login, user_email FROM wp_users LIMIT 1000 OFFSET 2000', 'ARRAY_A' );
+
+		$this->assertSame(
+			[
+				[ 'wp_users', 'user_pass', 'replace', 1000 ],
+				[ 'wp_users', 'user_email', 'replace', 1000 ],
+				[ 'wp_users', 'user_url', 'replace', 1000 ],
+				[ 'wp_users', 'user_activation_key', 'replace', 1000 ],
+				[ 'wp_users', 'user_login', 'replace', 1000 ],
+				[ 'wp_users', 'user_nicename', 'replace', 1000 ],
+				[ 'wp_users', 'display_name', 'replace', 1000 ],
+				[ 'wp_usermeta', 'description', 'clear', 4 ],
+				[ 'wp_usermeta', 'session_tokens', 'clear', 0 ],
+				[ 'wp_usermeta', '_application_passwords', 'delete', 0 ],
+				[ 'wp_usermeta', 'community-events-location', 'delete', 0 ],
+				[ 'wp_usermeta', '_new_email', 'delete', 0 ],
+				[ 'wp_usermeta', 'first_name', 'replace', 1001 ],
+				[ 'wp_usermeta', 'last_name', 'replace', 0 ],
+				[ 'wp_usermeta', 'nickname', 'replace', 0 ],
+				[ 'wp_options', 'admin_email', 'replace', 1 ],
+				[ 'wp_options', 'new_admin_email', 'delete', 0 ],
+				[ 'wp_options', 'adminhash', 'delete', 0 ],
+			],
+			array_map( 'array_values', $plan )
+		);
+	}
+
+	/**
+	 * Test that the multisite plan lists the network rows and every site's options.
+	 */
+	public function test_get_default_plan_users_on_multisite() {
+		global $wpdb;
+
+		$this->mock_plan_wpdb( [ 'SELECT COUNT(*) FROM wp_signups' => '3' ] );
+
+		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+		$wpdb->shouldReceive( 'get_col' )->once()->with( 'SELECT blog_id FROM wp_blogs' )->andReturn( [ '1', '2' ] );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'switch_to_blog' )->twice();
+		WP_Mock::userFunction( 'restore_current_blog' )->twice();
+
+		$plan = array_slice( array_map( 'array_values', get_default_plan( [ 'users' ] ) ), 15 );
+
+		$this->assertSame(
+			[
+				[ 'wp_sitemeta', 'admin_email', 'replace', 0 ],
+				[ 'wp_sitemeta', 'network_admin_hash', 'delete', 0 ],
+				[ 'wp_sitemeta', 'new_admin_email', 'delete', 0 ],
+				[ 'wp_registration_log', '*', 'truncate', 0 ],
+				[ 'wp_signups', '*', 'truncate', 3 ],
+				[ 'wp_options', 'admin_email', 'replace', 0 ],
+				[ 'wp_options', 'new_admin_email', 'delete', 0 ],
+				[ 'wp_options', 'adminhash', 'delete', 0 ],
+				[ 'wp_options', 'admin_email', 'replace', 0 ],
+				[ 'wp_options', 'new_admin_email', 'delete', 0 ],
+				[ 'wp_options', 'adminhash', 'delete', 0 ],
+			],
+			$plan
+		);
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that the comments plan lists the comment tables.
+	 */
+	public function test_get_default_plan_comments() {
+		$this->mock_plan_wpdb(
+			[
+				'SELECT COUNT(*) FROM wp_comments'    => '3',
+				'SELECT COUNT(*) FROM wp_commentmeta' => '8',
+			]
+		);
+
+		$this->assertSame(
+			[
+				[ 'wp_comments', '*', 'truncate', 3 ],
+				[ 'wp_commentmeta', '*', 'truncate', 8 ],
+			],
+			array_map( 'array_values', get_default_plan( [ 'comments' ] ) )
+		);
+	}
+
+	/**
+	 * Test that scrub_comments copies, truncates and swaps both comment tables.
+	 */
+	public function test_scrub_comments() {
+		global $wpdb;
+
+		$wpdb              = Mockery::mock( 'wpdb' );
+		$wpdb->comments    = 'wp_comments';
+		$wpdb->commentmeta = 'wp_commentmeta';
+
+		$queries = [];
+		$wpdb->shouldReceive( 'query' )->andReturnUsing(
+			function ( $query ) use ( &$queries ) {
+				$queries[] = $query;
+			}
+		);
+
+		scrub_comments();
+
+		$this->assertSame(
+			[
+				'DROP TABLE IF EXISTS wp_comments_temp',
+				'DROP TABLE IF EXISTS wp_commentmeta_temp',
+				'CREATE TABLE wp_comments_temp LIKE wp_comments',
+				'INSERT INTO wp_comments_temp SELECT * FROM wp_comments',
+				'CREATE TABLE wp_commentmeta_temp LIKE wp_commentmeta',
+				'INSERT INTO wp_commentmeta_temp SELECT * FROM wp_commentmeta',
+				'TRUNCATE TABLE wp_comments_temp',
+				'TRUNCATE TABLE wp_commentmeta_temp',
+				'DROP TABLE wp_comments',
+				'DROP TABLE wp_commentmeta',
+				'RENAME TABLE wp_comments_temp TO wp_comments',
+				'RENAME TABLE wp_commentmeta_temp TO wp_commentmeta',
+			],
+			$queries
+		);
+	}
+
+	/**
+	 * Test that scrub_user writes the user columns and scrub_users replaces the user meta keys.
+	 */
+	public function test_scrub_users_writes_columns_and_meta() {
+		global $wpdb;
+
+		$wpdb           = Mockery::mock( 'wpdb' );
+		$wpdb->users    = 'wp_users';
+		$wpdb->usermeta = 'wp_usermeta';
+
+		$wpdb->shouldReceive( 'query' );
+		$wpdb->shouldReceive( 'get_var' )->andReturn( '1' );
+		$wpdb->shouldReceive( 'prepare' )->andReturn( 'prepared' );
+		$wpdb->shouldReceive( 'get_results' )->andReturn(
+			[
+				[
+					'ID'         => 1,
+					'user_login' => 'one',
+					'user_email' => 'one@example.org',
+				],
+			],
+			[]
+		);
+		$wpdb->shouldReceive( 'update' )->once()->with(
+			'wp_users_temp',
+			[
+				'user_pass'           => 'hash',
+				'user_email'          => 'gcumpton1@example.com',
+				'user_url'            => '',
+				'user_activation_key' => '',
+				'user_login'          => 'gcumpton1',
+				'user_nicename'       => 'gcumpton1',
+				'display_name'        => 'Grata Cumpton',
+			],
+			[ 'ID' => 1 ]
+		);
+
+		WP_Mock::onFilter( 'wp_scrubber_scrubbed_password' )->with( false )->reply( 'hash' );
+
+		$progress = Mockery::mock();
+		$progress->shouldReceive( 'tick', 'finish' );
+		WP_Mock::userFunction( 'WP_CLI\\Utils\\make_progress_bar' )->andReturn( $progress );
+
+		scrub_users( [], [], null, false );
+
+		$sql = 'UPDATE wp_usermeta_temp SET meta_value=%s WHERE meta_key=%s AND user_id=%d';
+		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Grata', 'first_name', 1 );
+		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Cumpton', 'last_name', 1 );
+		$wpdb->shouldHaveReceived( 'prepare' )->with( $sql, 'Grata', 'nickname', 1 );
 		$this->assertConditionsMet();
 	}
 }
