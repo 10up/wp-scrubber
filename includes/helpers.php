@@ -139,7 +139,7 @@ function scrub_comments( ?callable $logger = null, bool $replace_tables = true )
  * Read users in batches of 1,000.
  *
  * @param string $table Users table name.
- * @return \Generator<int, non-empty-list<array{ID: string, user_login: string, user_email: string}>> Batches of users with ID, user_login and user_email.
+ * @return \Generator<int, non-empty-list<array{ID: numeric-string, user_login: string, user_email: string}>> Batches of users with ID, user_login and user_email.
  */
 function get_user_batches( string $table ): \Generator {
 	/** @var \wpdb $wpdb */
@@ -148,7 +148,7 @@ function get_user_batches( string $table ): \Generator {
 	$last_id = 0;
 
 	while ( true ) {
-		/** @var list<array{ID: string, user_login: string, user_email: string}>|null $users */
+		/** @var list<array{ID: numeric-string, user_login: string, user_email: string}>|null $users */
 		$users = $wpdb->get_results( (string) $wpdb->prepare( 'SELECT ID, user_login, user_email FROM %i WHERE ID > %d ORDER BY ID LIMIT 1000', $table, $last_id ), 'ARRAY_A' );
 
 		if ( empty( $users ) ) {
@@ -410,18 +410,22 @@ function should_scrub_user( array $user, array $allowed_domains = [], array $all
 /**
  * Build one row of the dry run report.
  *
- * @param string $table  Table name.
- * @param string $name   Column, meta key, option name or "*".
- * @param string $action Action the scrub would take.
- * @param int    $rows   Number of rows the scrub would touch.
- * @return array{table: string, name: string, action: string, rows: int}
+ * @param string         $table  Table name.
+ * @param string         $name   Column, meta key, option name or "*".
+ * @param string         $action Action the scrub would take.
+ * @param int|false|null $rows Number of rows the scrub would touch, false when the count failed, or null when the rule cannot be checked.
+ * @return array{table: string, name: string, action: string, rows: int|'error'|'not checked'}
  */
-function get_plan_row( string $table, string $name, string $action, int $rows ): array {
+function get_plan_row( string $table, string $name, string $action, int|false|null $rows ): array {
 	return [
 		'table'  => $table,
 		'name'   => $name,
 		'action' => $action,
-		'rows'   => $rows,
+		'rows'   => match ( $rows ) {
+			null    => 'not checked',
+			false   => 'error',
+			default => (int) $rows,
+		},
 	];
 }
 
@@ -430,15 +434,16 @@ function get_plan_row( string $table, string $name, string $action, int $rows ):
  *
  * @param string $table Table name.
  * @param string $where Optional SQL condition.
- * @return int
+ * @return int|false Row count, or false when the query failed.
  */
-function count_rows( string $table, string $where = '' ): int {
+function count_rows( string $table, string $where = '' ): int|false {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$where = '' === $where ? '' : " WHERE {$where}";
+	$count = $wpdb->get_var( "SELECT COUNT(*) FROM {$table}{$where}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}{$where}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	return empty( $wpdb->last_error ) ? (int) $count : false;
 }
 
 /**
@@ -448,16 +453,18 @@ function count_rows( string $table, string $where = '' ): int {
  * @param string   $column Column that holds the name.
  * @param string[] $names  Meta keys or option names.
  * @param string   $action Action the scrub would take.
- * @return list<array{table: string, name: string, action: string, rows: int}>
+ * @param string   $where  Optional SQL condition every counted row must also match.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}>
  */
-function get_plan_rows( string $table, string $column, array $names, string $action ): array {
+function get_plan_rows( string $table, string $column, array $names, string $action, string $where = '' ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
-	$plan = [];
+	$plan  = [];
+	$where = '' === $where ? '' : " AND {$where}";
 
 	foreach ( $names as $name ) {
-		$plan[] = get_plan_row( $table, $name, $action, count_rows( $table, (string) $wpdb->prepare( '%i = %s', $column, $name ) ) );
+		$plan[] = get_plan_row( $table, $name, $action, count_rows( $table, (string) $wpdb->prepare( '%i = %s', $column, $name ) . $where ) );
 	}
 
 	return $plan;
@@ -466,38 +473,47 @@ function get_plan_rows( string $table, string $column, array $names, string $act
 /**
  * Get what the default scrub would change, without changing anything.
  *
- * @param string[] $modes           Areas to scrub.
- * @param string[] $allowed_domains Allowed email domains.
- * @param string[] $allowed_emails  Allowed email addresses.
- * @return list<array{table: string, name: string, action: string, rows: int}> Report rows.
+ * @param string[]    $modes           Areas to scrub.
+ * @param string[]    $allowed_domains Allowed email domains.
+ * @param string[]    $allowed_emails  Allowed email addresses.
+ * @param bool        $verify          Count only the rows that still hold unscrubbed data.
+ * @param object|null $user_data       The config user_data rules. On verify, the columns and meta keys they write are not checked here.
+ * @phpstan-param object{fields?: list<object{name: string}>, meta_fields?: list<object{name: string}>}|null $user_data
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_default_plan( array $modes, array $allowed_domains = [], array $allowed_emails = [] ): array {
+function get_default_plan( array $modes, array $allowed_domains = [], array $allowed_emails = [], bool $verify = false, ?object $user_data = null ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$plan = [];
 
 	if ( in_array( 'users', $modes, true ) ) {
-		$count = 0;
+		$count       = 0;
+		$dummy_users = get_dummy_users();
+		$skip_fields = $verify ? array_column( $user_data->fields ?? [], 'name' ) : [];
+		$skip_meta   = $verify ? array_column( $user_data->meta_fields ?? [], 'name' ) : [];
+		$skip_email  = in_array( 'user_email', $skip_fields, true );
 
 		foreach ( get_user_batches( $wpdb->users ) as $users ) {
 			foreach ( $users as $user ) {
-				if ( should_scrub_user( $user, $allowed_domains, $allowed_emails ) ) {
+				if ( should_scrub_user( $user, $allowed_domains, $allowed_emails ) && ( ! $verify || $dummy_users[ $user['ID'] % 1000 ]['email'] !== $user['user_email'] ) ) {
 					++$count;
 				}
 			}
 		}
 
-		foreach ( array_keys( get_scrubbed_user_data( get_dummy_users()[0], '' ) ) as $column ) {
-			$plan[] = get_plan_row( $wpdb->users, $column, 'replace', $count );
+		$columns = $verify ? [ 'user_email' ] : array_keys( get_scrubbed_user_data( $dummy_users[0], '' ) );
+
+		foreach ( $columns as $column ) {
+			$plan[] = get_plan_row( $wpdb->users, $column, 'replace', $skip_email ? null : $count );
 		}
 
 		$plan = array_merge(
 			$plan,
-			get_plan_rows( $wpdb->usermeta, 'meta_key', USER_META_CLEAR, 'clear' ),
+			get_plan_rows( $wpdb->usermeta, 'meta_key', array_diff( USER_META_CLEAR, $skip_meta ), 'clear', $verify ? "meta_value <> ''" : '' ),
 			get_plan_rows( $wpdb->usermeta, 'meta_key', USER_META_DELETE, 'delete' ),
-			get_plan_rows( $wpdb->usermeta, 'meta_key', array_keys( USER_META_REPLACE ), 'replace' ),
-			get_sensitive_data_plan()
+			$verify ? get_user_meta_replace_check( $skip_meta ) : get_plan_rows( $wpdb->usermeta, 'meta_key', array_keys( USER_META_REPLACE ), 'replace' ),
+			get_sensitive_data_plan( $verify )
 		);
 	}
 
@@ -511,20 +527,78 @@ function get_default_plan( array $modes, array $allowed_domains = [], array $all
 }
 
 /**
+ * Count the replaced user meta rows of existing users whose value is not the dummy value the scrub writes, reading 1,000 rows at a time.
+ *
+ * @param string[] $skip Meta keys not to check.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
+ */
+function get_user_meta_replace_check( array $skip = [] ): array {
+	/** @var \wpdb $wpdb */
+	global $wpdb;
+
+	$dummy_users = get_dummy_users();
+	$plan        = [];
+
+	foreach ( array_diff_key( USER_META_REPLACE, array_flip( $skip ) ) as $meta_key => $dummy_field ) {
+		$count   = 0;
+		$last_id = 0;
+
+		while ( true ) {
+			/** @var list<array{umeta_id: numeric-string, user_id: numeric-string, meta_value: string|null}>|null $rows */
+			$rows = $wpdb->get_results( (string) $wpdb->prepare( 'SELECT umeta_id, user_id, meta_value FROM %i WHERE meta_key = %s AND user_id IN (SELECT ID FROM %i) AND umeta_id > %d ORDER BY umeta_id LIMIT 1000', $wpdb->usermeta, $meta_key, $wpdb->users, $last_id ), 'ARRAY_A' );
+
+			if ( empty( $rows ) ) {
+				break;
+			}
+
+			$count  += count( array_filter( $rows, fn( array $row ): bool => $dummy_users[ $row['user_id'] % 1000 ][ $dummy_field ] !== $row['meta_value'] ) );
+			$last_id = (int) end( $rows )['umeta_id'];
+		}
+
+		$plan[] = get_plan_row( $wpdb->usermeta, $meta_key, 'replace', $count );
+	}
+
+	return $plan;
+}
+
+/**
+ * Get the rows a table holds for the admin emails the default scrub replaces.
+ *
+ * @param string $table  Table name.
+ * @param string $column Column that holds the option name or meta key.
+ * @param string $value  Column that holds the value.
+ * @param bool   $verify Count only the rows that do not hold the replacement yet.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
+ */
+function get_admin_emails_plan( string $table, string $column, string $value, bool $verify ): array {
+	/** @var \wpdb $wpdb */
+	global $wpdb;
+
+	$plan = [];
+
+	foreach ( ADMIN_EMAILS_REPLACE as $name => $replacement ) {
+		$plan = array_merge( $plan, get_plan_rows( $table, $column, [ $name ], 'replace', $verify ? (string) $wpdb->prepare( '%i <> %s', $value, $replacement ) : '' ) );
+	}
+
+	return $plan;
+}
+
+/**
  * Get what scrub_sensitive_data() would change, without changing anything.
  *
- * @return list<array{table: string, name: string, action: string, rows: int}> Report rows.
+ * @param bool $verify Count only the rows that still hold unscrubbed data.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_sensitive_data_plan(): array {
+function get_sensitive_data_plan( bool $verify = false ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	if ( ! is_multisite() ) {
-		return get_site_options_plan();
+		return get_site_options_plan( $verify );
 	}
 
 	$plan = array_merge(
-		get_plan_rows( (string) $wpdb->sitemeta, 'meta_key', array_keys( ADMIN_EMAILS_REPLACE ), 'replace' ),
+		get_admin_emails_plan( (string) $wpdb->sitemeta, 'meta_key', 'meta_value', $verify ),
 		get_plan_rows( (string) $wpdb->sitemeta, 'meta_key', NETWORK_META_DELETE, 'delete' )
 	);
 
@@ -534,7 +608,7 @@ function get_sensitive_data_plan(): array {
 
 	foreach ( array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) as $blog_id ) {
 		switch_to_blog( (int) $blog_id );
-		$plan = array_merge( $plan, get_site_options_plan() );
+		$plan = array_merge( $plan, get_site_options_plan( $verify ) );
 		restore_current_blog();
 	}
 
@@ -544,14 +618,15 @@ function get_sensitive_data_plan(): array {
 /**
  * Get what scrub_site_options() would change on the current site, without changing anything.
  *
- * @return list<array{table: string, name: string, action: string, rows: int}> Report rows.
+ * @param bool $verify Count only the rows that still hold unscrubbed data.
+ * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_site_options_plan(): array {
+function get_site_options_plan( bool $verify = false ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	return array_merge(
-		get_plan_rows( $wpdb->options, 'option_name', array_keys( ADMIN_EMAILS_REPLACE ), 'replace' ),
+		get_admin_emails_plan( $wpdb->options, 'option_name', 'option_value', $verify ),
 		get_plan_rows( $wpdb->options, 'option_name', SITE_OPTIONS_DELETE, 'delete' )
 	);
 }

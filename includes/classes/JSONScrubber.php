@@ -16,7 +16,7 @@ use WP_CLI;
  * @phpstan-type Field object{name: string, action: string, value?: mixed, faker_type?: string, fields?: list<string>}
  * @phpstan-type ObjectConfig object{name: string, action?: string, fields?: list<Field>, meta_fields?: list<Field>}
  * @phpstan-type TableConfig object{name: string, primary_key: string, columns: list<Field>}
- * @phpstan-type PlanRow array{table: string, name: string, action: string, rows: int}
+ * @phpstan-type PlanRow array{table: string, name: string, action: string, rows: int|'error'|'not checked'}
  * @phpstan-type Config \stdClass&object{user_data?: ObjectConfig, post_types?: list<ObjectConfig>, taxonomies?: list<ObjectConfig>, options?: list<Field>, custom_tables?: list<TableConfig>, truncate_tables?: list<string>}
  */
 class JSONScrubber {
@@ -43,6 +43,13 @@ class JSONScrubber {
 	protected bool $dry_run;
 
 	/**
+	 * Count only the rows that still hold unscrubbed data, and write nothing.
+	 *
+	 * @var bool
+	 */
+	protected bool $verify;
+
+	/**
 	 * Dry run report rows.
 	 *
 	 * @var list<PlanRow>
@@ -56,11 +63,13 @@ class JSONScrubber {
 	 * @phpstan-param Config $config
 	 * @param bool   $show_errors Show DB errors.
 	 * @param bool   $dry_run     Count the rows each rule would change instead of changing them.
+	 * @param bool   $verify      Count only the rows that still hold unscrubbed data, and write nothing.
 	 */
-	public function __construct( object $config, bool $show_errors = true, bool $dry_run = false ) {
+	public function __construct( object $config, bool $show_errors = true, bool $dry_run = false, bool $verify = false ) {
 		$this->config      = $config;
 		$this->show_errors = $show_errors;
-		$this->dry_run     = $dry_run;
+		$this->dry_run     = $dry_run || $verify;
+		$this->verify      = $verify;
 	}
 
 	/**
@@ -116,6 +125,11 @@ class JSONScrubber {
 		}
 
 		foreach ( $this->config->post_types as $post_type ) {
+			if ( isset( $post_type->action ) && 'delete' === $post_type->action && $this->verify ) {
+				$this->plan[] = Helpers\get_plan_row( $wpdb->posts, $post_type->name, 'delete', Helpers\count_rows( $wpdb->posts, (string) $wpdb->prepare( 'post_type = %s', $post_type->name ) ) );
+				continue;
+			}
+
 			if ( isset( $post_type->action ) && 'delete' === $post_type->action ) {
 				$this->delete_posts_of_post_type( $post_type->name );
 				continue;
@@ -219,7 +233,7 @@ class JSONScrubber {
 
 			foreach ( $statements as [ $table, $name, $action, $sql, $from, $where ] ) {
 				if ( $this->dry_run ) {
-					$rows                       = ( $plan[ "{$table} {$name}" ]['rows'] ?? 0 ) + Helpers\count_rows( $from, $where );
+					$rows                       = (int) ( $plan[ "{$table} {$name}" ]['rows'] ?? 0 ) + (int) Helpers\count_rows( $from, $where );
 					$plan[ "{$table} {$name}" ] = Helpers\get_plan_row( $table, $name, $action, $rows );
 					continue;
 				}
@@ -353,7 +367,8 @@ class JSONScrubber {
 					$rows += (int) $this->clear_option_fields( $option_name, $option->fields ?? [] );
 
 				} elseif ( $this->dry_run ) {
-					$rows += Helpers\count_rows( $wpdb->options, (string) $wpdb->prepare( 'option_name = %s', $option_name ) );
+					$count = $this->count_rows( $wpdb->options, (string) $wpdb->prepare( 'option_name = %s', $option_name ), $option, 'remove' === $option->action ? '' : 'option_value' );
+					$rows  = false === $count || false === $rows ? false : $rows + $count;
 
 				} elseif ( 'remove' === $option->action ) {
 					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
@@ -368,7 +383,7 @@ class JSONScrubber {
 			}
 
 			if ( $this->dry_run ) {
-				$this->plan[] = Helpers\get_plan_row( $wpdb->options, $option->name, $option->action, $rows );
+				$this->add_plan_row( $wpdb->options, $option->name, $option, $rows );
 			}
 
 			$progress?->tick();
@@ -512,10 +527,8 @@ class JSONScrubber {
 			$name = $this->get_table_name( $table->name );
 
 			if ( $this->dry_run ) {
-				$rows = Helpers\count_rows( $name );
-
 				foreach ( $table->columns as $column ) {
-					$this->plan[] = Helpers\get_plan_row( $name, $column->name, $column->action, $rows );
+					$this->add_plan_row( $name, $column->name, $column, $this->count_rows( $name, '', $column, $column->name ) );
 				}
 
 				continue;
@@ -594,15 +607,56 @@ class JSONScrubber {
 
 		foreach ( $object_config->fields ?? [] as $field ) {
 			if ( 'term' === $object_type && 'description' === $field->name ) {
-				$this->plan[] = Helpers\get_plan_row( $wpdb->term_taxonomy, $field->name, $field->action, Helpers\count_rows( $wpdb->term_taxonomy, (string) $wpdb->prepare( 'taxonomy = %s', $object_config->name ) ) );
+				$this->add_plan_row( $wpdb->term_taxonomy, $field->name, $field, $this->count_rows( $wpdb->term_taxonomy, (string) $wpdb->prepare( 'taxonomy = %s', $object_config->name ), $field, $field->name ) );
 			} else {
-				$this->plan[] = Helpers\get_plan_row( $table, $field->name, $field->action, Helpers\count_rows( $table, $where ) );
+				$this->add_plan_row( $table, $field->name, $field, $this->count_rows( $table, $where, $field, $field->name ) );
 			}
 		}
 
 		foreach ( $object_config->meta_fields ?? [] as $meta_field ) {
-			$this->plan[] = Helpers\get_plan_row( $meta_table, $meta_field->name, $meta_field->action, Helpers\count_rows( $meta_table, (string) $wpdb->prepare( 'meta_key = %s', $meta_field->name ) . " AND {$object_key} IN ({$ids})" ) );
+			$this->add_plan_row( $meta_table, $meta_field->name, $meta_field, $this->count_rows( $meta_table, (string) $wpdb->prepare( 'meta_key = %s', $meta_field->name ) . " AND {$object_key} IN ({$ids})", $meta_field, 'remove' === $meta_field->action ? '' : 'meta_value' ) );
 		}
+	}
+
+	/**
+	 * Count the rows a rule touches. On verify, count only the rows whose column does not hold the scrubbed value yet.
+	 *
+	 * @param string $table  Table name.
+	 * @param string $where  SQL condition, or an empty string for every row.
+	 * @param object $rule   Field, column or option rule from the config.
+	 * @param string $column Column the rule writes, or an empty string when the rule deletes rows.
+	 * @return int|false Row count, or false when the query failed.
+	 *
+	 * @phpstan-param Field $rule
+	 */
+	protected function count_rows( string $table, string $where, object $rule, string $column = '' ): int|false {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		if ( $this->verify && 'faker' === $rule->action ) {
+			return 0;
+		}
+
+		if ( $this->verify && '' !== $column ) {
+			$check = (string) $wpdb->prepare( '%i <> %s', $column, 'replace' === $rule->action ? $rule->value ?? null : '' );
+			$where = '' === $where ? $check : "( {$where} ) AND {$check}";
+		}
+
+		return Helpers\count_rows( $table, $where );
+	}
+
+	/**
+	 * Add a report row for a rule. On verify, a faker rule is not checked because its new value is random.
+	 *
+	 * @param string    $table Table name.
+	 * @param string    $name  Column, meta key or option name.
+	 * @param object    $rule  Field, column or option rule from the config.
+	 * @param int|false $rows  Row count, or false when the count failed.
+	 *
+	 * @phpstan-param Field $rule
+	 */
+	protected function add_plan_row( string $table, string $name, object $rule, int|false $rows ): void {
+		$this->plan[] = Helpers\get_plan_row( $table, $name, $rule->action, $this->verify && 'faker' === $rule->action ? null : $rows );
 	}
 
 	/**
