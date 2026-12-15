@@ -274,7 +274,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'prepare' )
 			->once()
-			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', '%api_key%' )
+			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', '%api\\_key%' )
 			->andReturns( 'prepared' );
 
 		$wpdb->shouldReceive( 'get_col' )
@@ -304,7 +304,15 @@ final class JSONScrubberTest extends TestCase {
 	public function test_scrub_options_like_pattern_escapes_underscore() {
 		global $wpdb;
 
-		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'my_%_key', 'action' => 'remove' ] ] ] ) );
+		$_config  = [
+			'options' => [
+				[
+					'name'   => 'my_%_key',
+					'action' => 'remove',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
 		$scrubber = new TestScrubber( $config, false );
 
 		$wpdb          = Mockery::mock( 'WPDB' );
@@ -333,7 +341,15 @@ final class JSONScrubberTest extends TestCase {
 	public function test_scrub_options_exact_name_with_underscore() {
 		global $wpdb;
 
-		$config   = json_decode( json_encode( [ 'options' => [ [ 'name' => 'my_option', 'action' => 'remove' ] ] ] ) );
+		$_config  = [
+			'options' => [
+				[
+					'name'   => 'my_option',
+					'action' => 'remove',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
 		$scrubber = new TestScrubber( $config, false );
 
 		$wpdb          = Mockery::mock( 'WPDB' );

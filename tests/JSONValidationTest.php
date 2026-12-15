@@ -474,6 +474,28 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
+	 * Test case for fields on a faker action reporting only the fields error.
+	 */
+	public function test_validate_options_config_fields_with_invalid_action_reports_one_error() {
+		$_config = [
+			'options' => [
+				[
+					'name'   => 'test_option',
+					'action' => 'faker',
+					'fields' => [ 'secret' ],
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+		$errors    = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid option configuration - Fields are only allowed with the clear_fields action.', $errors[0] );
+	}
+
+	/**
 	 * Test case for clear_fields with a missing option name.
 	 */
 	public function test_validate_options_config_clear_fields_missing_name_error() {

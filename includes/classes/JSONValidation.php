@@ -141,17 +141,14 @@ class JSONValidation {
 			if ( ! is_object( $option ) ) {
 				$this->errors[] = 'Invalid option configuration - Must be an object.';
 
+			} elseif ( isset( $option->action ) && 'clear_fields' === $option->action ) {
+				$this->validate_clear_fields_config( $option );
+
+			} elseif ( isset( $option->fields ) ) {
+				$this->errors[] = 'Invalid option configuration - Fields are only allowed with the clear_fields action.';
+
 			} else {
-				if ( isset( $option->action ) && 'clear_fields' === $option->action ) {
-					$this->validate_clear_fields_config( $option );
-
-				} else {
-					$this->validate_field_config( $option, 'option' );
-
-					if ( isset( $option->fields ) ) {
-						$this->errors[] = 'Invalid option configuration - Fields are only allowed with the clear_fields action.';
-					}
-				}
+				$this->validate_field_config( $option, 'option' );
 			}
 		}
 	}
