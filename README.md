@@ -115,6 +115,8 @@ WP Scrubber also includes the option to configure scrubbing rules using a JSON c
 To use the JSON configuration, create a `wp-scrubber.json` file in the `wp-content` directory of your WordPress installation. The plugin will automatically detect and use this file for scrubbing rules.
 When the plugin uses a config file, it first runs the default user and comment scrub, then the config rules.
 
+Unknown keys are rejected at every level of the config, so a typo in a key is reported as an error.
+
 ### JSON Configuration Structure
 
 #### Post Types

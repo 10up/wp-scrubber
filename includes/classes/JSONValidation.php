@@ -35,6 +35,7 @@ class JSONValidation {
 	public function __construct( $config ) {
 		$this->config = $config;
 
+		$this->validate_top_level_keys();
 		$this->validate_user_config();
 		$this->validate_post_types_config();
 		$this->validate_taxonomies_config();
@@ -53,6 +54,28 @@ class JSONValidation {
 	}
 
 	/**
+	 * Validate the top-level keys.
+	 */
+	protected function validate_top_level_keys() {
+		$this->validate_keys( $this->config, [ 'post_types', 'taxonomies', 'user_data', 'options', 'custom_tables', 'truncate_tables' ], 'Invalid configuration' );
+	}
+
+	/**
+	 * Add an error for each key that is not allowed.
+	 *
+	 * @param object $obj_config The configuration object.
+	 * @param array  $allowed    Allowed keys.
+	 * @param string $label      The error prefix.
+	 *
+	 * @return void
+	 */
+	protected function validate_keys( object $obj_config, array $allowed, string $label ): void {
+		foreach ( array_diff( array_keys( get_object_vars( $obj_config ) ), $allowed ) as $key ) {
+			$this->errors[] = sprintf( '%s - Unknown key "%s".', $label, $key );
+		}
+	}
+
+	/**
 	 * Validate user data configuration.
 	 */
 	protected function validate_user_config() {
@@ -64,6 +87,7 @@ class JSONValidation {
 			$this->errors[] = 'Invalid user_data configuration - Must be an object.';
 
 		} else {
+			$this->validate_keys( $this->config->user_data, [ 'fields', 'meta_fields' ], 'Invalid user_data configuration' );
 			$this->validate_object_config( $this->config->user_data, 'user_data' );
 		}
 	}
@@ -102,6 +126,7 @@ class JSONValidation {
 					$this->errors[] = 'Invalid post_type configuration - The delete action does not support attachments.';
 				}
 
+				$this->validate_keys( $post_type, [ 'name', 'action', 'fields', 'meta_fields' ], 'Invalid post_type configuration' );
 				$this->validate_object_config( $post_type, 'post_type' );
 			}
 		}
@@ -129,6 +154,7 @@ class JSONValidation {
 					$this->errors[] = 'Invalid taxonomy configuration - Missing taxonomy name.';
 				}
 
+				$this->validate_keys( $taxonomy, [ 'name', 'fields', 'meta_fields' ], 'Invalid taxonomy configuration' );
 				$this->validate_object_config( $taxonomy, 'taxonomy' );
 			}
 		}
@@ -169,6 +195,8 @@ class JSONValidation {
 	 * @param object $option Option configuration.
 	 */
 	protected function validate_clear_fields_config( object $option ): void {
+		$this->validate_keys( $option, [ 'name', 'action', 'fields' ], 'Invalid option configuration' );
+
 		if ( empty( $option->name ) ) {
 			$this->errors[] = 'Invalid option configuration - Missing field name.';
 		}
@@ -205,6 +233,7 @@ class JSONValidation {
 					$this->errors[] = 'Invalid custom_table configuration - Missing primary key.';
 				}
 
+				$this->validate_keys( $custom_table, [ 'name', 'primary_key', 'columns' ], 'Invalid custom_table configuration' );
 				$this->validate_object_config( $custom_table, 'custom_table' );
 			}
 		}
@@ -283,6 +312,7 @@ class JSONValidation {
 	 * @return void
 	 */
 	protected function validate_field_config( object $field, string $parent ): void { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames
+		$this->validate_keys( $field, [ 'name', 'action', 'value', 'faker_type' ], sprintf( 'Invalid %s configuration', $parent ) );
 
 		if ( empty( $field->name ) ) {
 			$this->errors[] = sprintf( 'Invalid %s configuration - Missing field name.', $parent );

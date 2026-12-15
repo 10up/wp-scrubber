@@ -19,13 +19,13 @@ final class JSONValidationTest extends TestCase {
 	 * Test the instance creation of JSONValidation.
 	 */
 	public function test_instance() {
-		$config      = new stdClass();
-		$config->foo = 'bar';
+		$config                  = new stdClass();
+		$config->truncate_tables = [ 'wp_foo' ];
 
 		$instance    = new JSONValidation( $config );
 		$config_prop = $this->getInaccessibleProperty( $instance, 'config' )->getValue( $instance );
 
-		$this->assertEquals( $config->foo, $config_prop->foo );
+		$this->assertEquals( $config->truncate_tables, $config_prop->truncate_tables );
 		$this->assertEquals( [], $instance->get_errors() );
 	}
 
@@ -936,5 +936,150 @@ final class JSONValidationTest extends TestCase {
 
 		$this->assertCount( 1, $errors );
 		$this->assertEquals( 'Invalid table in truncate_tables - Must be a string.', $errors[0] );
+	}
+
+	/**
+	 * Validate a config array and return the errors.
+	 *
+	 * @param array $config Config.
+	 *
+	 * @return array
+	 */
+	protected function get_config_errors( array $config ): array {
+		$validator = new JSONValidation( json_decode( json_encode( $config ) ) );
+
+		return $validator->get_errors();
+	}
+
+	/**
+	 * Test an unknown top-level key.
+	 */
+	public function test_unknown_top_level_key_error() {
+		$errors = $this->get_config_errors( [ 'post_typos' => [] ] );
+
+		$this->assertSame( [ 'Invalid configuration - Unknown key "post_typos".' ], $errors );
+	}
+
+	/**
+	 * Test an unknown key in a post type rule.
+	 */
+	public function test_unknown_post_type_key_error() {
+		$errors = $this->get_config_errors(
+			[
+				'post_types' => [
+					[
+						'nmae'  => 'post',
+						'name'  => 'post',
+						'extra' => true,
+					],
+				],
+			]
+		);
+
+		$this->assertSame(
+			[
+				'Invalid post_type configuration - Unknown key "nmae".',
+				'Invalid post_type configuration - Unknown key "extra".',
+			],
+			$errors
+		);
+	}
+
+	/**
+	 * Test an unknown key in a field.
+	 */
+	public function test_unknown_field_key_error() {
+		$errors = $this->get_config_errors(
+			[
+				'post_types' => [
+					[
+						'name'   => 'post',
+						'fields' => [
+							[
+								'name'   => 'post_title',
+								'action' => 'remove',
+								'valeu'  => 'x',
+							],
+						],
+					],
+				],
+			]
+		);
+
+		$this->assertSame( [ 'Invalid post_type field configuration - Unknown key "valeu".' ], $errors );
+	}
+
+	/**
+	 * Test an unknown key in an option rule.
+	 */
+	public function test_unknown_option_key_error() {
+		$errors = $this->get_config_errors(
+			[
+				'options' => [
+					[
+						'name'   => 'opt',
+						'action' => 'remove',
+						'valeu'  => 'x',
+					],
+					[
+						'name'   => 'opt2',
+						'action' => 'clear_fields',
+						'fields' => [ 'a' ],
+						'feilds' => [ 'b' ],
+					],
+				],
+			]
+		);
+
+		$this->assertSame(
+			[
+				'Invalid option configuration - Unknown key "valeu".',
+				'Invalid option configuration - Unknown key "feilds".',
+			],
+			$errors
+		);
+	}
+
+	/**
+	 * Test unknown keys in the other rule types.
+	 */
+	public function test_unknown_keys_in_other_rules_error() {
+		$errors = $this->get_config_errors(
+			[
+				'taxonomies'    => [
+					[
+						'name' => 't',
+						'foo'  => 1,
+					],
+				],
+				'user_data'     => [ 'bar' => 1 ],
+				'custom_tables' => [
+					[
+						'name'        => 'x',
+						'primary_key' => 'id',
+						'baz'         => 1,
+					],
+				],
+			]
+		);
+
+		$this->assertSame(
+			[
+				'Invalid user_data configuration - Unknown key "bar".',
+				'Invalid taxonomy configuration - Unknown key "foo".',
+				'Invalid custom_table configuration - Unknown key "baz".',
+			],
+			$errors
+		);
+	}
+
+	/**
+	 * Test that the example config has no errors.
+	 */
+	public function test_config_example_has_no_errors() {
+		$config    = json_decode( file_get_contents( dirname( __DIR__ ) . '/config-example.json' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$validator = new JSONValidation( $config );
+
+		$this->assertSame( [], $validator->get_errors() );
 	}
 }
