@@ -139,9 +139,30 @@ class JSONValidation {
 			if ( ! is_object( $option ) ) {
 				$this->errors[] = 'Invalid option configuration - Must be an object.';
 
+			} elseif ( isset( $option->action ) && 'clear_fields' === $option->action ) {
+				$this->validate_clear_fields_config( $option );
+
+			} elseif ( isset( $option->fields ) ) {
+				$this->errors[] = 'Invalid option configuration - Fields are only allowed with the clear_fields action.';
+
 			} else {
 				$this->validate_field_config( $option, 'option' );
 			}
+		}
+	}
+
+	/**
+	 * Validate an option that clears fields inside its value.
+	 *
+	 * @param object $option Option configuration.
+	 */
+	protected function validate_clear_fields_config( object $option ): void {
+		if ( empty( $option->name ) ) {
+			$this->errors[] = 'Invalid option configuration - Missing field name.';
+		}
+
+		if ( empty( $option->fields ) || ! is_array( $option->fields ) || array_filter( $option->fields, 'is_string' ) !== $option->fields ) {
+			$this->errors[] = 'Invalid option configuration - The clear_fields action requires a non-empty fields array of strings.';
 		}
 	}
 

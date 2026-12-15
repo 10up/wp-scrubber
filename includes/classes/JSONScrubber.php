@@ -144,22 +144,142 @@ class JSONScrubber {
 		$progress = \WP_CLI\Utils\make_progress_bar( 'Scrubbing options', count( $this->config->options ) );
 
 		foreach ( $this->config->options as $option ) {
+			foreach ( $this->get_option_names( $option->name ) as $option_name ) {
+				if ( 'clear_fields' === $option->action ) {
+					$this->clear_option_fields( $option_name, $option->fields );
 
-			if ( 'remove' === $option->action ) {
-				$wpdb->delete( $wpdb->options, [ 'option_name' => $option->name ] );
+				} elseif ( 'remove' === $option->action ) {
+					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
 
-			} else {
-				$wpdb->update(
-					$wpdb->options,
-					[ 'option_value' => $this->get_field_data_by_action( $option ) ],
-					[ 'option_name' => $option->name ]
-				);
+				} else {
+					$wpdb->update(
+						$wpdb->options,
+						[ 'option_value' => $this->get_field_data_by_action( $option ) ],
+						[ 'option_name' => $option_name ]
+					);
+				}
 			}
 
 			$progress->tick();
 		}
 
 		$progress->finish();
+	}
+
+	/**
+	 * Get the option names that match a rule name.
+	 *
+	 * A name that contains `%` is a LIKE pattern where `%` is the only wildcard. Any other name matches itself.
+	 *
+	 * @param string $name Option name or pattern.
+	 *
+	 * @return array Option names.
+	 */
+	protected function get_option_names( string $name ) {
+		global $wpdb;
+
+		if ( false === strpos( $name, '%' ) ) {
+			return [ $name ];
+		}
+
+		$like = implode( '%', array_map( [ $wpdb, 'esc_like' ], explode( '%', $name ) ) );
+
+		return $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
+	/**
+	 * Clear fields inside a serialized or JSON option value and keep the rest.
+	 *
+	 * @param string $option_name Option name.
+	 * @param array  $fields      Keys to set to an empty string at any depth.
+	 */
+	protected function clear_option_fields( string $option_name, array $fields ) {
+		global $wpdb;
+
+		$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option_name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		if ( ! is_string( $value ) ) {
+			return;
+		}
+
+		$serialized = is_serialized( $value );
+		$data       = $serialized ? unserialize( $value, [ 'allowed_classes' => [ 'stdClass' ] ] ) : json_decode( $value ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+
+		if ( $data instanceof \__PHP_Incomplete_Class ) {
+			$this->warn_unreadable_objects( $option_name );
+
+			return;
+		}
+
+		if ( ! is_array( $data ) && ! $data instanceof \stdClass ) {
+			return;
+		}
+
+		$changed    = false;
+		$incomplete = false;
+		$data       = $this->clear_fields( $data, $fields, $changed, $incomplete );
+
+		if ( $incomplete ) {
+			$this->warn_unreadable_objects( $option_name );
+		}
+
+		if ( ! $changed ) {
+			return;
+		}
+
+		$wpdb->update(
+			$wpdb->options,
+			[ 'option_value' => $serialized ? serialize( $data ) : wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION ) ], // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			[ 'option_name' => $option_name ]
+		);
+	}
+
+	/**
+	 * Warn that an option holds objects that clear_fields cannot read.
+	 *
+	 * @param string $option_name Option name.
+	 */
+	protected function warn_unreadable_objects( string $option_name ) {
+		WP_CLI::warning( "Option {$option_name} contains objects that clear_fields cannot read. Keys inside them were not cleared." );
+	}
+
+	/**
+	 * Set matching keys to an empty string at any depth.
+	 *
+	 * @param array|\stdClass $data       Decoded value.
+	 * @param array           $fields     Keys to clear.
+	 * @param bool            $changed    Set to true when a value changed.
+	 * @param bool            $incomplete Set to true when an unreadable object was skipped.
+	 *
+	 * @return array|\stdClass
+	 */
+	protected function clear_fields( $data, array $fields, bool &$changed = false, bool &$incomplete = false ) {
+		foreach ( $data as $key => $value ) {
+			if ( in_array( (string) $key, $fields, true ) ) {
+				if ( '' === $value ) {
+					continue;
+				}
+
+				$value   = '';
+				$changed = true;
+			} elseif ( is_array( $value ) || $value instanceof \stdClass ) {
+				$value = $this->clear_fields( $value, $fields, $changed, $incomplete );
+			} else {
+				if ( $value instanceof \__PHP_Incomplete_Class ) {
+					$incomplete = true;
+				}
+
+				continue;
+			}
+
+			if ( is_array( $data ) ) {
+				$data[ $key ] = $value;
+			} else {
+				$data->$key = $value;
+			}
+		}
+
+		return $data;
 	}
 
 	/**
