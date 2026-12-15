@@ -96,8 +96,12 @@ class JSONValidation {
 					$this->errors[] = 'Invalid post_type configuration - Unknown action.';
 				}
 
-				if ( isset( $post_type->action ) && ( ! empty( $post_type->fields ) || ! empty( $post_type->meta_fields ) ) ) {
+				if ( isset( $post_type->action ) && 'delete' === $post_type->action && ( ! empty( $post_type->fields ) || ! empty( $post_type->meta_fields ) ) ) {
 					$this->errors[] = 'Invalid post_type configuration - The delete action does not take fields.';
+				}
+
+				if ( isset( $post_type->action ) && 'delete' === $post_type->action && isset( $post_type->name ) && 'attachment' === $post_type->name ) {
+					$this->errors[] = 'Invalid post_type configuration - The delete action does not support attachments.';
 				}
 
 				$this->validate_object_config( $post_type, 'post_type' );

@@ -356,6 +356,54 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
+	 * Test that an unknown action with fields reports one error.
+	 */
+	public function test_validate_post_types_config_unknown_action_with_fields_error() {
+		$_config = [
+			'post_types' => [
+				[
+					'name'   => 'post',
+					'action' => 'remove',
+					'fields' => [
+						[
+							'name'   => 'post_title',
+							'action' => 'remove',
+						],
+					],
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+		$errors    = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid post_type configuration - Unknown action.', $errors[0] );
+	}
+
+	/**
+	 * Test that the delete action rejects attachments.
+	 */
+	public function test_validate_post_types_config_delete_attachment_error() {
+		$_config = [
+			'post_types' => [
+				[
+					'name'   => 'attachment',
+					'action' => 'delete',
+				],
+			],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$validator = new JSONValidation( $config );
+		$errors    = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid post_type configuration - The delete action does not support attachments.', $errors[0] );
+	}
+
+	/**
 	 * Test case for validating post types configuration with object error.
 	 */
 	public function test_validate_post_types_config_name_error() {
