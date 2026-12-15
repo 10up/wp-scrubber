@@ -203,35 +203,73 @@ class JSONScrubber {
 		}
 
 		$serialized = is_serialized( $value );
-		$data       = $serialized ? unserialize( $value, [ 'allowed_classes' => false ] ) : json_decode( $value ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+		$data       = $serialized ? unserialize( $value, [ 'allowed_classes' => [ 'stdClass' ] ] ) : json_decode( $value ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+
+		if ( $data instanceof \__PHP_Incomplete_Class ) {
+			$this->warn_unreadable_objects( $option_name );
+
+			return;
+		}
 
 		if ( ! is_array( $data ) && ! $data instanceof \stdClass ) {
 			return;
 		}
 
-		$data = $this->clear_fields( $data, $fields );
+		$changed    = false;
+		$incomplete = false;
+		$data       = $this->clear_fields( $data, $fields, $changed, $incomplete );
+
+		if ( $incomplete ) {
+			$this->warn_unreadable_objects( $option_name );
+		}
+
+		if ( ! $changed ) {
+			return;
+		}
 
 		$wpdb->update(
 			$wpdb->options,
-			[ 'option_value' => $serialized ? serialize( $data ) : wp_json_encode( $data ) ], // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			[ 'option_value' => $serialized ? serialize( $data ) : wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION ) ], // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
 			[ 'option_name' => $option_name ]
 		);
 	}
 
 	/**
+	 * Warn that an option holds objects that clear_fields cannot read.
+	 *
+	 * @param string $option_name Option name.
+	 */
+	protected function warn_unreadable_objects( string $option_name ) {
+		WP_CLI::warning( "Option {$option_name} contains objects that clear_fields cannot read. Keys inside them were not cleared." );
+	}
+
+	/**
 	 * Set matching keys to an empty string at any depth.
 	 *
-	 * @param array|\stdClass $data   Decoded value.
-	 * @param array           $fields Keys to clear.
+	 * @param array|\stdClass $data       Decoded value.
+	 * @param array           $fields     Keys to clear.
+	 * @param bool            $changed    Set to true when a value changed.
+	 * @param bool            $incomplete Set to true when an unreadable object was skipped.
 	 *
 	 * @return array|\stdClass
 	 */
-	protected function clear_fields( $data, array $fields ) {
+	protected function clear_fields( $data, array $fields, bool &$changed = false, bool &$incomplete = false ) {
 		foreach ( $data as $key => $value ) {
 			if ( in_array( (string) $key, $fields, true ) ) {
-				$value = '';
+				if ( '' === $value ) {
+					continue;
+				}
+
+				$value   = '';
+				$changed = true;
 			} elseif ( is_array( $value ) || $value instanceof \stdClass ) {
-				$value = $this->clear_fields( $value, $fields );
+				$value = $this->clear_fields( $value, $fields, $changed, $incomplete );
+			} else {
+				if ( $value instanceof \__PHP_Incomplete_Class ) {
+					$incomplete = true;
+				}
+
+				continue;
 			}
 
 			if ( is_array( $data ) ) {

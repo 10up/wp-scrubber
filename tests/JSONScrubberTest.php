@@ -429,6 +429,90 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that a top-level serialized stdClass is cleared.
+	 */
+	public function test_scrub_options_fields_serialized_stdclass() {
+		$this->assert_option_fields_update(
+			'O:8:"stdClass":2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}',
+			'O:8:"stdClass":2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}',
+			[ 'secret' ],
+			true
+		);
+	}
+
+	/**
+	 * Test that a stdClass nested in an array is cleared.
+	 */
+	public function test_scrub_options_fields_serialized_nested_stdclass() {
+		$this->assert_option_fields_update(
+			'a:1:{s:5:"group";O:8:"stdClass":2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}}',
+			'a:1:{s:5:"group";O:8:"stdClass":2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}}',
+			[ 'secret' ],
+			true
+		);
+	}
+
+	/**
+	 * Test that an unreadable object warns and keeps its bytes when another key is cleared.
+	 */
+	public function test_scrub_options_fields_incomplete_object_keeps_bytes() {
+		$object = str_replace( '~', "\0", 'O:8:"Some_Cls":3:{s:3:"foo";s:3:"bar";s:6:"~*~pro";i:1;s:12:"~Some_Cls~pv";a:1:{s:6:"secret";d:1.5;}}' );
+
+		$this->assert_option_fields_update(
+			'a:2:{s:6:"secret";s:3:"abc";s:3:"obj";' . $object . '}',
+			'a:2:{s:6:"secret";s:0:"";s:3:"obj";' . $object . '}',
+			[ 'secret' ],
+			true
+		);
+
+		$this->assertSame( [ 'test_option' ], TestScrubber::$warned );
+	}
+
+	/**
+	 * Test that a top-level unreadable object warns and is not written.
+	 */
+	public function test_scrub_options_fields_top_level_incomplete_object() {
+		$this->assert_option_fields_unchanged( 'O:11:"ArrayObject":4:{i:0;i:0;i:1;a:0:{}i:2;a:0:{}i:3;N;}', [ 'secret' ], true );
+
+		$this->assertSame( [ 'test_option' ], TestScrubber::$warned );
+	}
+
+	/**
+	 * Test that an unreadable object nested in an option with no match warns and is not written.
+	 */
+	public function test_scrub_options_fields_incomplete_object_no_write() {
+		$this->assert_option_fields_unchanged( 'a:1:{s:3:"obj";O:11:"ArrayObject":4:{i:0;i:0;i:1;a:0:{}i:2;a:0:{}i:3;N;}}', [ 'secret' ], true );
+
+		$this->assertSame( [ 'test_option' ], TestScrubber::$warned );
+	}
+
+	/**
+	 * Test that an option with no matching key is not written.
+	 */
+	public function test_scrub_options_fields_no_match_no_update() {
+		$this->assert_option_fields_unchanged( '{"keep":"yes"}', [ 'secret' ], false );
+	}
+
+	/**
+	 * Test that an already empty matching key is not written.
+	 */
+	public function test_scrub_options_fields_already_empty_no_update() {
+		$this->assert_option_fields_unchanged( 'a:1:{s:6:"secret";s:0:"";}', [ 'secret' ], true );
+	}
+
+	/**
+	 * Test that JSON values keep their form when one key is cleared.
+	 */
+	public function test_scrub_options_fields_json_keeps_values() {
+		$this->assert_option_fields_update(
+			'{"url":"https://example.com/x","a":1.5,"b":1.0,"name":"café","secret":"abc"}',
+			'{"url":"https://example.com/x","a":1.5,"b":1.0,"name":"café","secret":""}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
 	 * Test that an option value that is not an array is left alone.
 	 */
 	public function test_scrub_options_fields_scalar_value() {
@@ -503,6 +587,57 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Reset recorded warnings.
+	 */
+	public function setUp(): void {
+		parent::setUp();
+
+		TestScrubber::$warned = [];
+	}
+
+	/**
+	 * Helper method that runs an option rule with fields and asserts nothing is written.
+	 *
+	 * @param string $stored     Stored option value.
+	 * @param array  $fields     Fields to clear.
+	 * @param bool   $serialized Whether the stored value is serialized.
+	 */
+	private function assert_option_fields_unchanged( $stored, $fields, $serialized ): void {
+		global $wpdb;
+
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'clear_fields',
+							'fields' => $fields,
+						],
+					],
+				]
+			)
+		);
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )->once()->andReturns( 'prepared' );
+		$wpdb->shouldReceive( 'get_var' )->once()->andReturns( $stored );
+		$wpdb->shouldNotReceive( 'update' );
+		$wpdb->shouldNotReceive( 'delete' );
+
+		WP_Mock::userFunction( 'is_serialized' )->once()->andReturn( $serialized );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
 	 * Helper method that runs an option rule with fields and asserts the saved value.
 	 *
 	 * @param string $stored     Stored option value.
@@ -548,7 +683,11 @@ final class JSONScrubberTest extends TestCase {
 		$wpdb->shouldNotReceive( 'delete' );
 
 		WP_Mock::userFunction( 'is_serialized' )->once()->andReturn( $serialized );
-		WP_Mock::userFunction( 'wp_json_encode' )->andReturnUsing( 'json_encode' );
+		WP_Mock::userFunction( 'wp_json_encode' )->andReturnUsing(
+			function ( $value, $flags = 0 ) {
+				return json_encode( $value, $flags );
+			}
+		);
 
 		$this->assert_progress();
 

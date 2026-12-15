@@ -182,7 +182,7 @@ Define WordPress options to scrub.
 
 - `name`: Option name. A name that contains `%` is a SQL LIKE pattern, for example `%api_key%`. `%` is the only wildcard. `_` matches a literal underscore.
 - `action`, `faker_type`, `value`: As described above.
-- `clear_fields`: An action that keeps the option and sets the keys in `fields` to an empty string at any depth inside a serialized or JSON option value. A value that is not an array or a JSON object, such as a serialized object, stays unchanged.
+- `clear_fields`: An action that keeps the option and sets the keys in `fields` to an empty string at any depth inside a serialized or JSON option value. A serialized `stdClass` is supported like an array. Other objects are skipped with a warning and stay unchanged. An option is only rewritten when a key was cleared.
 - `fields`: Required array of keys with `clear_fields`, and not allowed with any other action.
 
 ```json
