@@ -121,13 +121,259 @@ final class JSONScrubberTest extends TestCase {
 		$this->assert_progress( 2 );
 		$this->assert_progress( 2 );
 
-		WP_Mock::userFunction( 'esc_sql' )
-			->twice();
-
 		$result = $scrubber->scrub_post_types();
 
 		$this->assertNull( $result );
 		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test case for deleting every post of a post type with SQL.
+	 */
+	public function test_scrub_post_types_delete_action() {
+		$scrubber = new JSONScrubber( $this->delete_config(), true );
+		$queries  = $this->mock_delete_wpdb( [ [ 123, 124 ], [ 125 ], [] ] );
+
+		$this->assert_delete_progress( [ 2 ] );
+
+		WP_Mock::userFunction( 'wp_delete_post' )->never();
+
+		$this->assertNull( $scrubber->scrub_post_types() );
+		$this->assertEquals(
+			[
+				"UPDATE wp_posts SET post_parent = 0 WHERE post_type = 'attachment' AND post_parent IN (123,124)",
+				'DELETE FROM wp_commentmeta WHERE comment_id IN (SELECT comment_ID FROM wp_comments WHERE comment_post_ID IN (123,124,125))',
+				'DELETE FROM wp_comments WHERE comment_post_ID IN (123,124,125)',
+				'DELETE FROM wp_postmeta WHERE post_id IN (123,124,125)',
+				'DELETE FROM wp_term_relationships WHERE object_id IN (123,124,125) AND term_taxonomy_id IN (7)',
+				'DELETE FROM wp_posts WHERE ID IN (123,124,125)',
+				"UPDATE wp_term_taxonomy tt SET tt.count = (SELECT COUNT(*) FROM wp_term_relationships tr INNER JOIN wp_posts p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_status = 'publish' AND p.post_type IN (%s)) + (SELECT COUNT(*) FROM wp_term_relationships tr INNER JOIN wp_posts p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_type = 'attachment' AND ( p.post_status = 'publish' OR ( p.post_status = 'inherit' AND p.post_parent > 0 AND ( SELECT p2.post_status FROM wp_posts p2 WHERE p2.ID = p.post_parent ) = 'publish' ) )) WHERE tt.term_taxonomy_id IN (7)",
+			],
+			$queries->getArrayCopy()
+		);
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that the delete action works through the posts in batches of 1000.
+	 */
+	public function test_scrub_post_types_delete_action_batches() {
+		global $wpdb;
+
+		$scrubber = new JSONScrubber( $this->delete_config(), true );
+		$first    = range( 1, 1000 );
+		$queries  = $this->mock_delete_wpdb( [ $first, [], [ 1001 ], [], [] ], 1001 );
+
+		$this->assert_delete_progress( [ 1000, 1 ] );
+
+		WP_Mock::userFunction( 'wp_delete_post' )->never();
+
+		$this->assertNull( $scrubber->scrub_post_types() );
+
+		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'test_cpt', 0 )->once();
+		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'test_cpt', 1000 )->once();
+		$wpdb->shouldHaveReceived( 'prepare' )->with( Mockery::pattern( '/LIMIT 1000$/' ), 'test_cpt', 1001 )->once();
+
+		$deletes = preg_grep( '/^DELETE FROM wp_posts /', $queries->getArrayCopy() );
+
+		$this->assertEquals(
+			[
+				'DELETE FROM wp_posts WHERE ID IN (' . implode( ',', $first ) . ')',
+				'DELETE FROM wp_posts WHERE ID IN (1001)',
+			],
+			array_values( $deletes )
+		);
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that an unregistered post type warns once and is still deleted.
+	 */
+	public function test_scrub_post_types_delete_action_unregistered_warns() {
+		$scrubber = new JSONScrubber( $this->delete_config(), true );
+		$queries  = $this->mock_delete_wpdb( [ [ 123 ], [], [] ], 1, 1, false );
+
+		$this->assert_delete_progress( [ 1 ] );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'warning' )->with( Mockery::pattern( '/Post type test_cpt is not registered\./' ) )->once();
+
+		WP_CLI::set_logger( $logger );
+
+		$this->assertNull( $scrubber->scrub_post_types() );
+		$this->assertContains( 'DELETE FROM wp_posts WHERE ID IN (123)', $queries->getArrayCopy() );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a registered post type does not warn.
+	 */
+	public function test_scrub_post_types_delete_action_registered_no_warning() {
+		$scrubber = new JSONScrubber( $this->delete_config(), true );
+
+		$this->mock_delete_wpdb( [ [ 123 ], [], [] ], 1 );
+		$this->assert_delete_progress( [ 1 ] );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'warning' )->never();
+
+		WP_CLI::set_logger( $logger );
+
+		$this->assertNull( $scrubber->scrub_post_types() );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a failed delete query stops the run only when errors are shown.
+	 *
+	 * @dataProvider show_errors_provider
+	 *
+	 * @param bool $show_errors Whether database errors stop the run.
+	 * @param bool $stops       Whether the run is expected to stop.
+	 */
+	public function test_scrub_post_types_delete_action_query_error( $show_errors, $stops ) {
+		$scrubber = new JSONScrubber( $this->delete_config(), $show_errors );
+
+		$this->mock_delete_wpdb( $stops ? [ [ 123 ], [] ] : [ [ 123 ], [], [] ], 1, false );
+
+		WP_Mock::userFunction( 'wp_delete_post' )->never();
+
+		$progress = Mockery::mock( 'WP_CLI\Utils\ProgressBar' );
+		$progress->shouldReceive( 'tick' )->with( 1 )->times( $stops ? 0 : 1 );
+		$progress->shouldReceive( 'finish' )->times( $stops ? 0 : 1 );
+
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->once()->andReturns( $progress );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'error' )->with( Mockery::pattern( '/Unable to delete test_cpt posts\./' ) )->times( $stops ? 1 : 0 );
+
+		$capture_exit = new ReflectionProperty( WP_CLI::class, 'capture_exit' );
+		$capture_exit->setAccessible( true );
+		$capture_exit->setValue( null, true );
+
+		WP_CLI::set_logger( $logger );
+
+		try {
+			$scrubber->scrub_post_types();
+			$stopped = false;
+		} catch ( WP_CLI\ExitException $e ) {
+			$stopped = true;
+		} finally {
+			$capture_exit->setValue( null, false );
+		}
+
+		$this->assertSame( $stops, $stopped );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Data provider for the `show_errors` setting.
+	 *
+	 * @return array
+	 */
+	public function show_errors_provider() {
+		return [
+			'errors shown'   => [ true, true ],
+			'errors ignored' => [ false, false ],
+		];
+	}
+
+	/**
+	 * Config with one post type to delete.
+	 *
+	 * @return object
+	 */
+	private function delete_config() {
+		return json_decode(
+			json_encode(
+				[
+					'post_types' => [
+						[
+							'name'   => 'test_cpt',
+							'action' => 'delete',
+						],
+					],
+				]
+			)
+		);
+	}
+
+	/**
+	 * Mock $wpdb for the delete action and record the queries it runs.
+	 *
+	 * @param array $columns      Results of each get_col call, in order.
+	 * @param int   $total        Number of posts to delete.
+	 * @param mixed $query_result Result of each query call.
+	 * @param bool  $registered   Whether the post type is registered.
+	 * @return ArrayObject The queries run.
+	 */
+	private function mock_delete_wpdb( $columns, $total = 2, $query_result = 1, $registered = true ) {
+		global $wpdb;
+
+		$queries = new ArrayObject();
+
+		$wpdb                     = Mockery::mock( 'WPDB' );
+		$wpdb->posts              = 'wp_posts';
+		$wpdb->postmeta           = 'wp_postmeta';
+		$wpdb->comments           = 'wp_comments';
+		$wpdb->commentmeta        = 'wp_commentmeta';
+		$wpdb->term_relationships = 'wp_term_relationships';
+		$wpdb->term_taxonomy      = 'wp_term_taxonomy';
+
+		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
+			function ( $query ) {
+				return $query;
+			}
+		);
+		$wpdb->shouldReceive( 'get_var' )->once()->andReturn( $total );
+		$wpdb->shouldReceive( 'get_col' )->times( count( $columns ) )->andReturn( ...$columns );
+		$wpdb->shouldReceive( 'get_results' )->andReturn(
+			[
+				(object) [
+					'term_taxonomy_id' => '7',
+					'taxonomy'         => 'category',
+				],
+			]
+		);
+		$wpdb->shouldReceive( 'query' )->andReturnUsing(
+			function ( $query ) use ( $queries, $query_result ) {
+				$queries[] = $query;
+				return $query_result;
+			}
+		);
+
+		WP_Mock::userFunction( 'get_object_taxonomies' )->with( 'test_cpt' )->andReturn( [ 'category' ] );
+		WP_Mock::userFunction( 'get_taxonomy' )->with( 'category' )->andReturn(
+			(object) [
+				'object_type'           => [ 'test_cpt', 'attachment:image' ],
+				'update_count_callback' => '',
+			]
+		);
+		WP_Mock::userFunction( 'post_type_exists' )->andReturnUsing(
+			function ( $name ) use ( $registered ) {
+				return 'test_cpt' === $name ? $registered : true;
+			}
+		);
+
+		return $queries;
+	}
+
+	/**
+	 * Expect one progress bar ticked once per batch.
+	 *
+	 * @param array $ticks Size of each batch.
+	 * @return void
+	 */
+	private function assert_delete_progress( $ticks ) {
+		$progress = Mockery::mock( 'WP_CLI\Utils\ProgressBar' );
+
+		foreach ( $ticks as $tick ) {
+			$progress->shouldReceive( 'tick' )->with( $tick )->once();
+		}
+
+		$progress->shouldReceive( 'finish' )->once();
+
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->with( 'Deleting test_cpt posts', array_sum( $ticks ) )->once()->andReturns( $progress );
 	}
 
 	/**
@@ -251,6 +497,452 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that an option name with a percent sign matches with LIKE.
+	 */
+	public function test_scrub_options_like_pattern() {
+		global $wpdb;
+
+		$_config  = [
+			'options' => [
+				[
+					'name'   => '%api_key%',
+					'action' => 'remove',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$this->mock_esc_like( $wpdb );
+
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', '%api\\_key%' )
+			->andReturns( 'prepared' );
+
+		$wpdb->shouldReceive( 'get_col' )
+			->once()
+			->with( 'prepared' )
+			->andReturns( [ 'test_api_key', 'other_api_key_2' ] );
+
+		$wpdb->shouldReceive( 'delete' )
+			->once()
+			->with( 'wp_options', [ 'option_name' => 'test_api_key' ] );
+
+		$wpdb->shouldReceive( 'delete' )
+			->once()
+			->with( 'wp_options', [ 'option_name' => 'other_api_key_2' ] );
+
+		$this->assert_progress();
+
+		$result = $scrubber->scrub_options();
+
+		$this->assertNull( $result );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that an underscore in a pattern is matched literally.
+	 */
+	public function test_scrub_options_like_pattern_escapes_underscore() {
+		global $wpdb;
+
+		$_config  = [
+			'options' => [
+				[
+					'name'   => 'my_%_key',
+					'action' => 'remove',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$this->mock_esc_like( $wpdb );
+
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->with( 'SELECT option_name FROM wp_options WHERE option_name LIKE %s', 'my\\_%\\_key' )
+			->andReturns( 'prepared' );
+
+		$wpdb->shouldReceive( 'get_col' )->once()->with( 'prepared' )->andReturns( [ 'my_a_key' ] );
+		$wpdb->shouldReceive( 'delete' )->once()->with( 'wp_options', [ 'option_name' => 'my_a_key' ] );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a name without a percent sign matches exactly and runs no query.
+	 */
+	public function test_scrub_options_exact_name_with_underscore() {
+		global $wpdb;
+
+		$_config  = [
+			'options' => [
+				[
+					'name'   => 'my_option',
+					'action' => 'remove',
+				],
+			],
+		];
+		$config   = json_decode( json_encode( $_config ) );
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldNotReceive( 'esc_like' );
+		$wpdb->shouldNotReceive( 'get_col' );
+		$wpdb->shouldReceive( 'delete' )->once()->with( 'wp_options', [ 'option_name' => 'my_option' ] );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Mock esc_like the way WordPress escapes LIKE wildcards.
+	 *
+	 * @param \Mockery\MockInterface $wpdb Mocked database.
+	 */
+	private function mock_esc_like( $wpdb ): void {
+		$wpdb->shouldReceive( 'esc_like' )
+			->andReturnUsing(
+				function ( $text ) {
+					return addcslashes( $text, '_%\\' );
+				}
+			);
+	}
+
+	/**
+	 * Test that a field inside a serialized option value is cleared and the rest is kept.
+	 */
+	public function test_scrub_options_fields_serialized() {
+		$this->assert_option_fields_update(
+			'a:2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}',
+			'a:2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}',
+			[ 'secret' ],
+			true
+		);
+	}
+
+	/**
+	 * Test that a field inside a JSON option value is cleared and the rest is kept.
+	 */
+	public function test_scrub_options_fields_json() {
+		$this->assert_option_fields_update(
+			'{"secret":"abc","keep":"yes"}',
+			'{"secret":"","keep":"yes"}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
+	 * Test that a nested field is cleared at any depth.
+	 */
+	public function test_scrub_options_fields_nested() {
+		$this->assert_option_fields_update(
+			'{"keep":"yes","group":{"deep":{"secret":"abc"},"secret":"def"}}',
+			'{"keep":"yes","group":{"deep":{"secret":""},"secret":""}}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
+	 * Test that empty JSON objects stay objects.
+	 */
+	public function test_scrub_options_fields_json_keeps_objects() {
+		$this->assert_option_fields_update(
+			'{"empty":{},"list":[],"secret":"abc"}',
+			'{"empty":{},"list":[],"secret":""}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
+	 * Test that a top-level serialized stdClass is cleared.
+	 */
+	public function test_scrub_options_fields_serialized_stdclass() {
+		$this->assert_option_fields_update(
+			'O:8:"stdClass":2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}',
+			'O:8:"stdClass":2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}',
+			[ 'secret' ],
+			true
+		);
+	}
+
+	/**
+	 * Test that a stdClass nested in an array is cleared.
+	 */
+	public function test_scrub_options_fields_serialized_nested_stdclass() {
+		$this->assert_option_fields_update(
+			'a:1:{s:5:"group";O:8:"stdClass":2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}}',
+			'a:1:{s:5:"group";O:8:"stdClass":2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}}',
+			[ 'secret' ],
+			true
+		);
+	}
+
+	/**
+	 * Test that an unreadable object warns and keeps its bytes when another key is cleared.
+	 */
+	public function test_scrub_options_fields_incomplete_object_keeps_bytes() {
+		$object = str_replace( '~', "\0", 'O:8:"Some_Cls":3:{s:3:"foo";s:3:"bar";s:6:"~*~pro";i:1;s:12:"~Some_Cls~pv";a:1:{s:6:"secret";d:1.5;}}' );
+
+		$this->assert_option_fields_update(
+			'a:2:{s:6:"secret";s:3:"abc";s:3:"obj";' . $object . '}',
+			'a:2:{s:6:"secret";s:0:"";s:3:"obj";' . $object . '}',
+			[ 'secret' ],
+			true
+		);
+
+		$this->assertSame( [ 'test_option' ], TestScrubber::$warned );
+	}
+
+	/**
+	 * Test that a top-level unreadable object warns and is not written.
+	 */
+	public function test_scrub_options_fields_top_level_incomplete_object() {
+		$this->assert_option_fields_unchanged( 'O:11:"ArrayObject":4:{i:0;i:0;i:1;a:0:{}i:2;a:0:{}i:3;N;}', [ 'secret' ], true );
+
+		$this->assertSame( [ 'test_option' ], TestScrubber::$warned );
+	}
+
+	/**
+	 * Test that an unreadable object nested in an option with no match warns and is not written.
+	 */
+	public function test_scrub_options_fields_incomplete_object_no_write() {
+		$this->assert_option_fields_unchanged( 'a:1:{s:3:"obj";O:11:"ArrayObject":4:{i:0;i:0;i:1;a:0:{}i:2;a:0:{}i:3;N;}}', [ 'secret' ], true );
+
+		$this->assertSame( [ 'test_option' ], TestScrubber::$warned );
+	}
+
+	/**
+	 * Test that an option with no matching key is not written.
+	 */
+	public function test_scrub_options_fields_no_match_no_update() {
+		$this->assert_option_fields_unchanged( '{"keep":"yes"}', [ 'secret' ], false );
+	}
+
+	/**
+	 * Test that an already empty matching key is not written.
+	 */
+	public function test_scrub_options_fields_already_empty_no_update() {
+		$this->assert_option_fields_unchanged( 'a:1:{s:6:"secret";s:0:"";}', [ 'secret' ], true );
+	}
+
+	/**
+	 * Test that JSON values keep their form when one key is cleared.
+	 */
+	public function test_scrub_options_fields_json_keeps_values() {
+		$this->assert_option_fields_update(
+			'{"url":"https://example.com/x","a":1.5,"b":1.0,"name":"café","secret":"abc"}',
+			'{"url":"https://example.com/x","a":1.5,"b":1.0,"name":"café","secret":""}',
+			[ 'secret' ],
+			false
+		);
+	}
+
+	/**
+	 * Test that an option value that is not an array is left alone.
+	 */
+	public function test_scrub_options_fields_scalar_value() {
+		global $wpdb;
+
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'clear_fields',
+							'fields' => [ 'secret' ],
+						],
+					],
+				]
+			)
+		);
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )->once()->andReturns( 'prepared' );
+		$wpdb->shouldReceive( 'get_var' )->once()->andReturns( 'plain text' );
+		$wpdb->shouldNotReceive( 'update' );
+		$wpdb->shouldNotReceive( 'delete' );
+
+		WP_Mock::userFunction( 'is_serialized' )->once()->andReturn( false );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a missing option is left alone.
+	 */
+	public function test_scrub_options_fields_missing_option() {
+		global $wpdb;
+
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'clear_fields',
+							'fields' => [ 'secret' ],
+						],
+					],
+				]
+			)
+		);
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )->once()->andReturns( 'prepared' );
+		$wpdb->shouldReceive( 'get_var' )->once()->andReturns( null );
+		$wpdb->shouldNotReceive( 'update' );
+		$wpdb->shouldNotReceive( 'delete' );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Reset recorded warnings.
+	 */
+	public function setUp(): void {
+		parent::setUp();
+
+		TestScrubber::$warned = [];
+	}
+
+	/**
+	 * Helper method that runs an option rule with fields and asserts nothing is written.
+	 *
+	 * @param string $stored     Stored option value.
+	 * @param array  $fields     Fields to clear.
+	 * @param bool   $serialized Whether the stored value is serialized.
+	 */
+	private function assert_option_fields_unchanged( $stored, $fields, $serialized ): void {
+		global $wpdb;
+
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'clear_fields',
+							'fields' => $fields,
+						],
+					],
+				]
+			)
+		);
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )->once()->andReturns( 'prepared' );
+		$wpdb->shouldReceive( 'get_var' )->once()->andReturns( $stored );
+		$wpdb->shouldNotReceive( 'update' );
+		$wpdb->shouldNotReceive( 'delete' );
+
+		WP_Mock::userFunction( 'is_serialized' )->once()->andReturn( $serialized );
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Helper method that runs an option rule with fields and asserts the saved value.
+	 *
+	 * @param string $stored     Stored option value.
+	 * @param string $expected   Expected saved value.
+	 * @param array  $fields     Fields to clear.
+	 * @param bool   $serialized Whether the stored value is serialized.
+	 */
+	private function assert_option_fields_update( $stored, $expected, $fields, $serialized ): void {
+		global $wpdb;
+
+		$config   = json_decode(
+			json_encode(
+				[
+					'options' => [
+						[
+							'name'   => 'test_option',
+							'action' => 'clear_fields',
+							'fields' => $fields,
+						],
+					],
+				]
+			)
+		);
+		$scrubber = new TestScrubber( $config, false );
+
+		$wpdb          = Mockery::mock( 'WPDB' );
+		$wpdb->options = 'wp_options';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->with( 'SELECT option_value FROM wp_options WHERE option_name = %s', 'test_option' )
+			->andReturns( 'prepared' );
+
+		$wpdb->shouldReceive( 'get_var' )
+			->once()
+			->with( 'prepared' )
+			->andReturns( $stored );
+
+		$wpdb->shouldReceive( 'update' )
+			->once()
+			->with( 'wp_options', [ 'option_value' => $expected ], [ 'option_name' => 'test_option' ] );
+
+		$wpdb->shouldNotReceive( 'delete' );
+
+		WP_Mock::userFunction( 'is_serialized' )->once()->andReturn( $serialized );
+		WP_Mock::userFunction( 'wp_json_encode' )->andReturnUsing(
+			function ( $value, $flags = 0 ) {
+				return json_encode( $value, $flags );
+			}
+		);
+
+		$this->assert_progress();
+
+		$scrubber->scrub_options();
+
+		$this->assertConditionsMet();
+	}
+
+	/**
 	 * Test case for the `scrub_custom_tables` method.
 	 * Tests results for main custom table scrubbing method.
 	 *
@@ -350,7 +1042,7 @@ final class JSONScrubberTest extends TestCase {
 		$config   = json_decode( json_encode( $_config ) );
 		$scrubber = new TestScrubber( $config, false );
 
-		$wpdb = Mockery::mock( 'WPDB' );
+		$wpdb         = Mockery::mock( 'WPDB' );
 		$wpdb->prefix = 'wp_1_';
 
 		$wpdb->shouldReceive( 'query' )
