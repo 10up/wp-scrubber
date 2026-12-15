@@ -138,6 +138,7 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 
 	// Just truncate user description and session tokens.
 	$wpdb->query( "UPDATE {$wpdb->usermeta}_temp SET meta_value='' WHERE meta_key='description' OR meta_key='session_tokens'" );
+	$wpdb->query( "DELETE FROM {$wpdb->usermeta}_temp WHERE meta_key IN ('_application_passwords','community-events-location','_new_email')" );
 
 	$user_ids_count = count( $user_ids );
 	for ( $i = 0; $i < $user_ids_count; $i++ ) {
@@ -178,6 +179,43 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 		$wpdb->query( "RENAME TABLE {$wpdb->usermeta}_temp TO {$wpdb->usermeta}" );
 		$wpdb->query( "RENAME TABLE {$wpdb->users}_temp TO {$wpdb->users}" );
 	}
+}
+
+/**
+ * Scrub sensitive Core options
+ *
+ * @return void
+ */
+function scrub_sensitive_data() {
+	global $wpdb;
+
+	if ( ! is_multisite() ) {
+		scrub_site_options();
+		return;
+	}
+
+	$wpdb->update( $wpdb->sitemeta, [ 'meta_value' => 'admin@example.com' ], [ 'meta_key' => 'admin_email' ] );
+	$wpdb->query( "DELETE FROM {$wpdb->sitemeta} WHERE meta_key IN ('network_admin_hash','new_admin_email')" );
+	$wpdb->query( "TRUNCATE TABLE {$wpdb->registration_log}" );
+	$wpdb->query( "TRUNCATE TABLE {$wpdb->signups}" );
+
+	foreach ( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ) as $blog_id ) {
+		switch_to_blog( $blog_id );
+		scrub_site_options();
+		restore_current_blog();
+	}
+}
+
+/**
+ * Replace the admin email and remove pending admin email changes on the current site
+ *
+ * @return void
+ */
+function scrub_site_options() {
+	global $wpdb;
+
+	$wpdb->update( $wpdb->options, [ 'option_value' => 'admin@example.com' ], [ 'option_name' => 'admin_email' ] );
+	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name IN ('new_admin_email','adminhash')" );
 }
 
 /**
