@@ -383,6 +383,121 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
+	 * Test that an unknown action on a field is rejected.
+	 */
+	public function test_validate_field_config_unknown_action_error() {
+		$config = json_decode(
+			json_encode(
+				[
+					'user_data' => [
+						'fields' => [
+							[
+								'name'   => 'user_email',
+								'action' => 'fakr',
+							],
+						],
+					],
+				]
+			)
+		);
+
+		$errors = ( new JSONValidation( $config ) )->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid user_data field configuration - Unknown action.', $errors[0] );
+	}
+
+	/**
+	 * Test that clear_fields on a meta field is rejected.
+	 */
+	public function test_validate_field_config_clear_fields_on_meta_field_error() {
+		$config = json_decode(
+			json_encode(
+				[
+					'post_types' => [
+						[
+							'name'        => 'post',
+							'meta_fields' => [
+								[
+									'name'   => 'secret',
+									'action' => 'clear_fields',
+									'fields' => [ 'api_key' ],
+								],
+							],
+						],
+					],
+				]
+			)
+		);
+
+		$errors = ( new JSONValidation( $config ) )->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid post_type meta_field configuration - Unknown action.', $errors[0] );
+	}
+
+	/**
+	 * Test that clear_fields on a custom table column is rejected.
+	 */
+	public function test_validate_field_config_clear_fields_on_column_error() {
+		$config = json_decode(
+			json_encode(
+				[
+					'custom_tables' => [
+						[
+							'name'        => 'my_table',
+							'primary_key' => 'id',
+							'columns'     => [
+								[
+									'name'   => 'col',
+									'action' => 'clear_fields',
+								],
+							],
+						],
+					],
+				]
+			)
+		);
+
+		$errors = ( new JSONValidation( $config ) )->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid custom_table column configuration - Unknown action.', $errors[0] );
+	}
+
+	/**
+	 * Test that the valid field actions pass.
+	 */
+	public function test_validate_field_config_valid_actions() {
+		$config = json_decode(
+			json_encode(
+				[
+					'user_data' => [
+						'fields' => [
+							[
+								'name'   => 'a',
+								'action' => 'remove',
+							],
+							[
+								'name'   => 'b',
+								'action' => 'replace',
+								'value'  => 'x',
+							],
+							[
+								'name'       => 'c',
+								'action'     => 'faker',
+								'faker_type' => 'email',
+							],
+						],
+					],
+				]
+			)
+		);
+
+		$this->assertEquals( [], ( new JSONValidation( $config ) )->get_errors() );
+	}
+
+	/**
 	 * Test that the delete action rejects attachments.
 	 */
 	public function test_validate_post_types_config_delete_attachment_error() {
