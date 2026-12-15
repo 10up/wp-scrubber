@@ -14,6 +14,24 @@ use WP_Mock\Tools\TestCase;
 class CommandTest extends TestCase {
 
 	/**
+	 * Replace a WP_CLI static method for the current test.
+	 *
+	 * @param string   $method   Method name.
+	 * @param callable $callback Replacement.
+	 */
+	protected function redefine_cli( $method, $callback ) {
+		\Patchwork\redefine( 'WP_CLI::' . $method, $callback );
+	}
+
+	/**
+	 * Restore redefined methods.
+	 */
+	public function tearDown(): void {
+		\Patchwork\restoreAll();
+		parent::tearDown();
+	}
+
+	/**
 	 * Test that calling 'all' runs scrub with correct modes.
 	 */
 	public function test_all_runs_scrub_with_correct_modes() {
@@ -124,6 +142,12 @@ class CommandTest extends TestCase {
 		);
 		WP_Mock::userFunction( 'wp_get_environment_type' )->andReturn( 'local' );
 		WP_Mock::userFunction( 'wp_cache_flush' );
+		$this->redefine_cli(
+			'confirm',
+			function () use ( &$calls ) {
+				$calls[] = 'confirm';
+			}
+		);
 
 		global $wpdb;
 
@@ -159,12 +183,14 @@ class CommandTest extends TestCase {
 			->willReturnCallback(
 				function () use ( &$calls ) {
 					$calls[] = 'config';
+
+					return [];
 				}
 			);
 
 		$command->comments( [], [ 'config' => 'wp-scrubber.json' ] );
 
-		$this->assertSame( [ 'load', 'comments', 'config' ], array_values( array_unique( $calls ) ) );
+		$this->assertSame( [ 'load', 'confirm', 'comments', 'config' ], array_values( array_unique( $calls ) ) );
 	}
 
 	/**
@@ -229,5 +255,353 @@ class CommandTest extends TestCase {
 			'bare flag'   => [ true ],
 			'empty value' => [ '' ],
 		];
+	}
+
+	/**
+	 * Test that a dry run reports the default plan and the config plan, and skips the scrub and its checks.
+	 */
+	public function test_dry_run_reports_default_and_config_plan_without_scrubbing() {
+		global $wpdb;
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->comments    = 'wp_comments';
+		$wpdb->commentmeta = 'wp_commentmeta';
+
+		$wpdb->shouldReceive( 'get_var' )->with( 'SELECT COUNT(*) FROM wp_comments' )->andReturn( '3' );
+		$wpdb->shouldReceive( 'get_var' )->with( 'SELECT COUNT(*) FROM wp_commentmeta' )->andReturn( '8' );
+		$wpdb->shouldNotReceive( 'query', 'update', 'delete', 'insert' );
+
+		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
+			function ( $args, $defaults ) {
+				return array_merge( $defaults, $args );
+			}
+		);
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+		WP_Mock::userFunction( 'wp_get_environment_type' )->never();
+		WP_Mock::userFunction( 'wp_cache_flush' )->never();
+
+		$config_row = [
+			'table'  => 'wp_logs',
+			'name'   => '*',
+			'action' => 'truncate',
+			'rows'   => 40,
+		];
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'load_config', 'from_config', 'report' ] )
+			->getMock();
+
+		$command->expects( $this->once() )->method( 'load_config' )->willReturn( (object) [] );
+		$command->expects( $this->once() )
+			->method( 'from_config' )
+			->with( (object) [], $this->callback( fn( $assoc_args ) => true === $assoc_args['dry-run'] ) )
+			->willReturn( [ $config_row ] );
+
+		$command->expects( $this->once() )
+			->method( 'report' )
+			->with(
+				[
+					[
+						'table'  => 'wp_comments',
+						'name'   => '*',
+						'action' => 'truncate',
+						'rows'   => 3,
+					],
+					[
+						'table'  => 'wp_commentmeta',
+						'name'   => '*',
+						'action' => 'truncate',
+						'rows'   => 8,
+					],
+					$config_row,
+				],
+				'json'
+			);
+
+		$command->comments(
+			[],
+			[
+				'config'  => 'wp-scrubber.json',
+				'dry-run' => true,
+				'format'  => 'json',
+			]
+		);
+	}
+
+	/**
+	 * Test that a dry run of the config runs the same per-site loop, returns every site's rows and prints nothing.
+	 */
+	public function test_from_config_dry_run_returns_plan_for_every_site() {
+		global $wpdb;
+
+		$wpdb        = Mockery::mock( 'WPDB' );
+		$wpdb->blogs = 'wp_blogs';
+		$wpdb->shouldReceive( 'get_col' )->once()->with( 'SELECT blog_id FROM wp_blogs' )->andReturn( [ '1', '2' ] );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'switch_to_blog' )->twice();
+		WP_Mock::userFunction( 'restore_current_blog' )->twice();
+
+		$logger = Mockery::mock();
+		$logger->shouldNotReceive( 'info', 'success' );
+		WP_CLI::set_logger( $logger );
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'scrub_config' ] )
+			->getMock();
+
+		$command->expects( $this->exactly( 2 ) )
+			->method( 'scrub_config' )
+			->with( (object) [], true, true )
+			->willReturnOnConsecutiveCalls( [ [ 'wp_options' ] ], [ [ 'wp_2_options' ] ] );
+
+		$method = new ReflectionMethod( $command, 'from_config' );
+		$method->setAccessible( true );
+
+		$this->assertSame( [ [ 'wp_options' ], [ 'wp_2_options' ] ], $method->invoke( $command, (object) [], [ 'dry-run' => true ] ) );
+	}
+
+	/**
+	 * Mock the functions scrub() needs before it reaches the confirmation.
+	 */
+	protected function mock_scrub_environment() {
+		WP_CLI::set_logger( Mockery::mock()->shouldIgnoreMissing() );
+		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
+			function ( $args, $defaults ) {
+				return array_merge( $defaults, $args );
+			}
+		);
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+		WP_Mock::userFunction( 'wp_get_environment_type' )->andReturn( 'local' );
+		WP_Mock::userFunction( 'wp_cache_flush' );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+		WP_Mock::userFunction( 'get_users' )->andReturn( [] );
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->andReturn( Mockery::mock( 'WP_CLI\Utils\ProgressBar' )->shouldIgnoreMissing() );
+
+		global $wpdb;
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->dbname      = 'test';
+		$wpdb->comments    = 'wp_comments';
+		$wpdb->commentmeta = 'wp_commentmeta';
+		$wpdb->users       = 'wp_users';
+		$wpdb->usermeta    = 'wp_usermeta';
+		$wpdb->options     = 'wp_options';
+		$wpdb->sitemeta    = 'wp_sitemeta';
+		$wpdb->signups     = 'wp_signups';
+
+		$wpdb->shouldReceive( 'prepare' )->andReturn( '' );
+		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+		$wpdb->shouldReceive( 'get_var' )->andReturn( 0 );
+		$wpdb->shouldReceive( 'update' )->andReturnUsing(
+			function () {
+				++$this->writes;
+			}
+		);
+		$wpdb->shouldReceive( 'query' )->andReturnUsing(
+			function () {
+				++$this->writes;
+			}
+		);
+	}
+
+	/**
+	 * Writes seen by the mocked database.
+	 *
+	 * @var int
+	 */
+	protected $writes = 0;
+
+	/**
+	 * Test that each subcommand confirms with the assoc args before any write.
+	 *
+	 * @dataProvider subcommand_provider
+	 *
+	 * @param string $method Subcommand method.
+	 */
+	public function test_subcommands_confirm_before_writes( $method ) {
+		$this->mock_scrub_environment();
+		$this->writes = 0;
+		$seen_writes  = null;
+
+		$confirm_calls = [];
+		$this->redefine_cli(
+			'confirm',
+			function ( $message, $assoc_args ) use ( &$seen_writes, &$confirm_calls ) {
+				$confirm_calls[] = $assoc_args;
+				$seen_writes     = $this->writes;
+			}
+		);
+
+		$command = new Command();
+		$command->$method( [], [ 'yes' => true ] );
+
+		$this->assertCount( 1, $confirm_calls );
+		$this->assertTrue( $confirm_calls[0]['yes'] );
+		$this->assertSame( 0, $seen_writes );
+		$this->assertGreaterThan( 0, $this->writes );
+	}
+
+	/**
+	 * Subcommand methods.
+	 *
+	 * @return array
+	 */
+	public function subcommand_provider() {
+		return [
+			'all'      => [ 'all' ],
+			'users'    => [ 'users' ],
+			'comments' => [ 'comments' ],
+		];
+	}
+
+	/**
+	 * Test that a dry run neither prompts nor warns about administrators, and writes nothing.
+	 */
+	public function test_dry_run_skips_confirmation_and_admin_warning() {
+		$this->mock_scrub_environment();
+		$this->writes = 0;
+
+		$calls = [];
+		$this->redefine_cli(
+			'confirm',
+			function () use ( &$calls ) {
+				$calls[] = 'confirm';
+			}
+		);
+		$this->redefine_cli(
+			'warning',
+			function () use ( &$calls ) {
+				$calls[] = 'warning';
+			}
+		);
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'report' ] )
+			->getMock();
+		$command->expects( $this->once() )->method( 'report' );
+
+		$command->all( [], [ 'dry-run' => true ] );
+
+		$this->assertSame( [], $calls );
+		$this->assertSame( 0, $this->writes );
+	}
+
+	/**
+	 * Test that no write happens when the prompt is declined.
+	 */
+	public function test_declined_confirmation_stops_before_writes() {
+		$this->mock_scrub_environment();
+		$this->writes = 0;
+
+		$this->redefine_cli(
+			'confirm',
+			function () {
+				throw new RuntimeException( 'halt' );
+			}
+		);
+
+		$command = new Command();
+
+		try {
+			$command->all( [], [] );
+			$this->fail( 'Expected the confirmation to halt.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 0, $this->writes );
+		}
+	}
+
+	/**
+	 * Test that the confirmation message names what is scrubbed.
+	 */
+	public function test_confirm_message_names_targets() {
+		$command = new Command();
+		$method  = new ReflectionMethod( $command, 'get_confirm_message' );
+		$method->setAccessible( true );
+
+		$message = $method->invoke( $command, [ 'users', 'comments' ], true );
+
+		$this->assertStringContainsString( 'permanently changes data', $message );
+		$this->assertStringContainsString( 'users and comments and the rules in the config file', $message );
+		$this->assertStringContainsString( 'cannot be undone', $message );
+	}
+
+	/**
+	 * Test that the warning lists scrubbed admins and skips allowed ones.
+	 */
+	public function test_admin_warning_lists_only_scrubbed_admins() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+		WP_Mock::userFunction( 'get_users' )->andReturn(
+			[
+				(object) [
+					'user_login' => 'bob',
+					'user_email' => 'bob@client.com',
+				],
+				(object) [
+					'user_login' => 'dev',
+					'user_email' => 'dev@10up.com',
+				],
+				(object) [
+					'user_login' => 'ann',
+					'user_email' => 'ann@keep.org',
+				],
+			]
+		);
+
+		$messages = [];
+		$this->redefine_cli(
+			'warning',
+			function ( $message ) use ( &$messages ) {
+				$messages[] = $message;
+			}
+		);
+
+		$command = new Command();
+		$method  = new ReflectionMethod( $command, 'warn_about_scrubbed_admins' );
+		$method->setAccessible( true );
+		$method->invoke( $command, [ '10up.com' ], [ 'ann@keep.org' ] );
+
+		$this->assertCount( 1, $messages );
+		$this->assertStringContainsString( 'bob', $messages[0] );
+		$this->assertStringNotContainsString( 'dev', $messages[0] );
+		$this->assertStringNotContainsString( 'ann', $messages[0] );
+	}
+
+	/**
+	 * Test that super admins are included on multisite.
+	 */
+	public function test_admin_warning_includes_super_admins() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'get_users' )->andReturn( [] );
+		WP_Mock::userFunction( 'get_super_admins' )->andReturn( [ 'root' ] );
+		WP_Mock::userFunction( 'get_user_by' )->andReturn(
+			(object) [
+				'user_login' => 'root',
+				'user_email' => 'root@client.com',
+			]
+		);
+
+		$messages = [];
+		$this->redefine_cli(
+			'warning',
+			function ( $message ) use ( &$messages ) {
+				$messages[] = $message;
+			}
+		);
+
+		$command = new Command();
+		$method  = new ReflectionMethod( $command, 'warn_about_scrubbed_admins' );
+		$method->setAccessible( true );
+		$method->invoke( $command, [ '10up.com' ], [] );
+
+		$this->assertStringContainsString( 'root', $messages[0] );
 	}
 }

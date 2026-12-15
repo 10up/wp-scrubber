@@ -145,7 +145,7 @@ final class JSONScrubberTest extends TestCase {
 				'DELETE FROM wp_commentmeta WHERE comment_id IN (SELECT comment_ID FROM wp_comments WHERE comment_post_ID IN (123,124,125))',
 				'DELETE FROM wp_comments WHERE comment_post_ID IN (123,124,125)',
 				'DELETE FROM wp_postmeta WHERE post_id IN (123,124,125)',
-				'DELETE FROM wp_term_relationships WHERE object_id IN (123,124,125) AND term_taxonomy_id IN (7)',
+				"DELETE tr FROM wp_term_relationships tr INNER JOIN wp_term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id WHERE tr.object_id IN (123,124,125) AND tt.taxonomy <> 'link_category'",
 				'DELETE FROM wp_posts WHERE ID IN (123,124,125)',
 				"UPDATE wp_term_taxonomy tt SET tt.count = (SELECT COUNT(*) FROM wp_term_relationships tr INNER JOIN wp_posts p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_status = 'publish' AND p.post_type IN (%s)) + (SELECT COUNT(*) FROM wp_term_relationships tr INNER JOIN wp_posts p ON p.ID = tr.object_id WHERE tr.term_taxonomy_id = tt.term_taxonomy_id AND p.post_type = 'attachment' AND ( p.post_status = 'publish' OR ( p.post_status = 'inherit' AND p.post_parent > 0 AND ( SELECT p2.post_status FROM wp_posts p2 WHERE p2.ID = p.post_parent ) = 'publish' ) )) WHERE tt.term_taxonomy_id IN (7)",
 			],
@@ -1069,6 +1069,227 @@ final class JSONScrubberTest extends TestCase {
 
 		$this->assertNull( $result );
 		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a dry run walks every rule, counts the rows it would change and writes nothing.
+	 */
+	public function test_dry_run_plan() {
+		global $wpdb;
+
+		$_config = [
+			'user_data'       => [
+				'fields'      => [
+					[
+						'name'   => 'user_email',
+						'action' => 'replace',
+						'value'  => 'secret@example.org',
+					],
+				],
+				'meta_fields' => [
+					[
+						'name'   => 'billing_phone',
+						'action' => 'remove',
+					],
+				],
+			],
+			'post_types'      => [
+				[
+					'name'        => 'book',
+					'fields'      => [
+						[
+							'name'       => 'post_title',
+							'action'     => 'faker',
+							'faker_type' => 'sentence',
+						],
+					],
+					'meta_fields' => [
+						[
+							'name'   => 'isbn',
+							'action' => 'remove',
+						],
+					],
+				],
+			],
+			'taxonomies'      => [
+				[
+					'name'        => 'genre',
+					'fields'      => [
+						[
+							'name'   => 'description',
+							'action' => 'remove',
+						],
+					],
+					'meta_fields' => [
+						[
+							'name'   => 'color',
+							'action' => 'remove',
+						],
+					],
+				],
+			],
+			'options'         => [
+				[
+					'name'   => 'api_key',
+					'action' => 'replace',
+					'value'  => 'secret-key',
+				],
+				[
+					'name'   => '%_token',
+					'action' => 'remove',
+				],
+				[
+					'name'   => 'widget_settings',
+					'action' => 'clear_fields',
+					'fields' => [ 'secret' ],
+				],
+			],
+			'custom_tables'   => [
+				[
+					'name'        => 'wp_orders',
+					'primary_key' => 'id',
+					'columns'     => [
+						[
+							'name'   => 'email',
+							'action' => 'remove',
+						],
+					],
+				],
+			],
+			'truncate_tables' => [ 'wp_logs' ],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$book  = "SELECT ID FROM wp_posts WHERE post_type = 'book'";
+		$genre = "SELECT term_id FROM wp_term_taxonomy WHERE taxonomy = 'genre'";
+
+		$counts = [
+			'SELECT COUNT(*) FROM wp_users WHERE ID IN (SELECT ID FROM wp_users)' => '7',
+			"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = 'billing_phone' AND user_id IN (SELECT ID FROM wp_users)" => '5',
+			"SELECT COUNT(*) FROM wp_posts WHERE ID IN ({$book}) OR ( post_type = 'revision' AND post_parent IN ({$book}) )" => '14',
+			"SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = 'isbn' AND post_id IN ({$book})" => '9',
+			"SELECT COUNT(*) FROM wp_term_taxonomy WHERE taxonomy = 'genre'" => '3',
+			"SELECT COUNT(*) FROM wp_termmeta WHERE meta_key = 'color' AND term_id IN ({$genre})" => '2',
+			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'api_key'" => '1',
+			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'a_token'" => '1',
+			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'b_token'" => '1',
+			"SELECT option_value FROM wp_options WHERE option_name = 'widget_settings'" => 'a:2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}',
+			'SELECT COUNT(*) FROM wp_orders' => '12',
+			'SELECT COUNT(*) FROM wp_logs'   => '40',
+		];
+
+		$wpdb                = Mockery::mock( 'WPDB' );
+		$wpdb->prefix        = 'wp_';
+		$wpdb->users         = 'wp_users';
+		$wpdb->usermeta      = 'wp_usermeta';
+		$wpdb->posts         = 'wp_posts';
+		$wpdb->postmeta      = 'wp_postmeta';
+		$wpdb->terms         = 'wp_terms';
+		$wpdb->termmeta      = 'wp_termmeta';
+		$wpdb->term_taxonomy = 'wp_term_taxonomy';
+		$wpdb->options       = 'wp_options';
+
+		$this->mock_esc_like( $wpdb );
+
+		$wpdb->shouldReceive( 'prepare' )
+			->andReturnUsing(
+				function ( $query, ...$args ) {
+					return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_var' )
+			->andReturnUsing(
+				function ( $query ) use ( $counts ) {
+					return $counts[ $query ];
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_col' )
+			->once()
+			->with( "SELECT option_name FROM wp_options WHERE option_name LIKE '%\\_token'" )
+			->andReturn( [ 'a_token', 'b_token' ] );
+
+		$wpdb->shouldNotReceive( 'update', 'delete', 'query', 'insert' );
+
+		WP_Mock::userFunction( 'is_serialized' )->andReturn( true );
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->never();
+
+		$scrubber = new JSONScrubber( $config, true, true );
+		$scrubber->scrub_users();
+		$scrubber->scrub_post_types();
+		$scrubber->scrub_taxonomies();
+		$scrubber->scrub_options();
+		$scrubber->scrub_custom_tables();
+		$scrubber->truncate_tables();
+
+		$plan = $scrubber->get_plan();
+
+		$this->assertSame(
+			[
+				[ 'wp_users', 'user_email', 'replace', 7 ],
+				[ 'wp_usermeta', 'billing_phone', 'remove', 5 ],
+				[ 'wp_posts', 'post_title', 'faker', 14 ],
+				[ 'wp_postmeta', 'isbn', 'remove', 9 ],
+				[ 'wp_term_taxonomy', 'description', 'remove', 3 ],
+				[ 'wp_termmeta', 'color', 'remove', 2 ],
+				[ 'wp_options', 'api_key', 'replace', 1 ],
+				[ 'wp_options', '%_token', 'remove', 2 ],
+				[ 'wp_options', 'widget_settings', 'clear_fields', 1 ],
+				[ 'wp_orders', 'email', 'remove', 12 ],
+				[ 'wp_logs', '*', 'truncate', 40 ],
+			],
+			array_map( 'array_values', $plan )
+		);
+
+		$this->assertStringNotContainsString( 'secret', json_encode( $plan ) );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a dry run of a delete rule walks the same batches and counts every row the delete would touch.
+	 */
+	public function test_dry_run_plan_delete_action() {
+		global $wpdb;
+
+		$scrubber = new JSONScrubber( $this->delete_config(), true, true );
+		$first    = range( 1, 1000 );
+		$queries  = $this->mock_delete_wpdb( [ $first, [], [ 1001 ], [], [] ], 1001 );
+		$counted  = [];
+
+		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
+			function ( $query ) use ( &$counted ) {
+				$counted[] = $query;
+				return '1';
+			}
+		);
+
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->never();
+
+		$scrubber->scrub_post_types();
+
+		$this->assertSame( [], $queries->getArrayCopy() );
+		$this->assertContains( 'SELECT COUNT(*) FROM wp_posts WHERE ID IN (1001)', $counted );
+		$this->assertContains( "SELECT COUNT(*) FROM wp_term_relationships tr INNER JOIN wp_term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id WHERE tr.object_id IN (1001) AND tt.taxonomy <> 'link_category'", $counted );
+		$this->assertSame(
+			[
+				[ 'wp_posts', 'post_parent', 'replace', 2 ],
+				[ 'wp_commentmeta', '*', 'delete', 2 ],
+				[ 'wp_comments', '*', 'delete', 2 ],
+				[ 'wp_postmeta', '*', 'delete', 2 ],
+				[ 'wp_term_relationships', '*', 'delete', 2 ],
+				[ 'wp_posts', '*', 'delete', 2 ],
+				[ 'wp_term_taxonomy', 'count', 'replace', 1 ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
+	 * Test that get_plan is empty for an empty config.
+	 */
+	public function test_get_plan_no_config() {
+		$this->assertSame( [], ( new JSONScrubber( new stdClass() ) )->get_plan() );
 	}
 
 	/**
