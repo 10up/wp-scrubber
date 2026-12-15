@@ -17,14 +17,6 @@ function get_database_size() {
 
 	$database_name = $wpdb->dbname;
 
-	$query = "
-		SELECT table_schema AS 'Database',
-		SUM(data_length + index_length) / 1024 / 1024 AS 'Size (MB)'
-		FROM information_schema.TABLES
-		WHERE table_schema = '$database_name'
-		GROUP BY table_schema;
-	";
-
 	$result = $wpdb->get_results(
 		$wpdb->prepare(
 			"SELECT table_schema AS 'Database',
@@ -42,22 +34,6 @@ function get_database_size() {
 	}
 
 	return 0;
-}
-
-/**
- * Apply_filters wrapper in case it's not defined
- *
- * @param string $hook_name The name of the filter hook.
- * @param mixed  $value     The value to filter.
- * @param mixed  ...$args   Additional parameters to pass to the callback functions.
- * @return mixed The filtered value after all hooked functions are applied to it.
- */
-function wp_scrubber_apply_filters( $hook_name, $value, ...$args ) {
-	if ( function_exists( 'apply_filters' ) ) {
-		return apply_filters( $hook_name, $value, ...$args );
-	}
-
-	return $value;
 }
 
 /**
@@ -144,10 +120,6 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 			break;
 		}
 
-		if ( 1000 <= $offset ) {
-			usleep( 100 );
-		}
-
 		foreach ( $users as $user ) {
 			$user_id    = (int) $user['ID'];
 			$user_ids[] = $user_id;
@@ -169,10 +141,6 @@ function scrub_users( $allowed_domains = [], $allowed_emails = [], $logger = nul
 
 	$user_ids_count = count( $user_ids );
 	for ( $i = 0; $i < $user_ids_count; $i++ ) {
-		if ( 1 < $i && 0 === $i % 1000 ) {
-			usleep( 100 );
-		}
-
 		$user_id = $user_ids[ $i ];
 
 		$dummy_user = $dummy_users[ $user_id % 1000 ];
@@ -224,8 +192,6 @@ function scrub_user( $user, $dummy_user, $allowed_domains = [], $allowed_emails 
 
 	global $wpdb;
 
-	$scrub_user = true;
-
 	if ( ! should_scrub_user( $user, $allowed_domains, $allowed_emails ) ) {
 		return false;
 	}
@@ -236,7 +202,7 @@ function scrub_user( $user, $dummy_user, $allowed_domains = [], $allowed_emails 
 	 * wp_generate_password() could potentially have performance
 	 * issues on sites with a large user base.
 	 */
-	$password = wp_scrubber_apply_filters( 'wp_scrubber_scrubbed_password', false );
+	$password = apply_filters( 'wp_scrubber_scrubbed_password', false );
 	if ( false === $password ) {
 		$password = wp_hash_password( wp_generate_password() );
 	}
@@ -267,7 +233,7 @@ function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] )
 	$scrub = true;
 
 	// Check if the user is part of list of allowed email domains.
-	$allowed_email_domains = wp_scrubber_apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains );
+	$allowed_email_domains = apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains );
 
 	foreach ( $allowed_email_domains as $domain ) {
 		if ( str_contains( $user['user_email'], '@' . $domain ) ) {
@@ -276,14 +242,14 @@ function should_scrub_user( $user, $allowed_domains = [], $allowed_emails = [] )
 	}
 
 	// Check if the user has been specifically allowed.
-	$allowed_emails = wp_scrubber_apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails );
+	$allowed_emails = apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails );
 	foreach ( $allowed_emails as $email ) {
 		if ( $user['user_email'] === $email ) {
 			$scrub = false;
 		}
 	}
 
-	return wp_scrubber_apply_filters( 'wp_scrubber_should_scrub_user', $scrub, $user );
+	return apply_filters( 'wp_scrubber_should_scrub_user', $scrub, $user );
 }
 
 /**
@@ -362,7 +328,6 @@ function get_all_post_ids_of_post_type( $post_type ) {
 function get_all_revision_ids_from_post_ids( $post_ids ) {
 	global $wpdb;
 
-	$post_ids   = array_map( 'esc_sql', $post_ids );
 	$post_ids   = array_map( 'intval', $post_ids );
 	$ids_string = implode( ',', $post_ids );
 
