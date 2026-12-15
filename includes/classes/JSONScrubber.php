@@ -37,6 +37,13 @@ class JSONScrubber {
 	protected $dry_run;
 
 	/**
+	 * Count only the rows that still hold unscrubbed data, and write nothing.
+	 *
+	 * @var bool
+	 */
+	protected $verify;
+
+	/**
 	 * Dry run report rows.
 	 *
 	 * @var array
@@ -49,11 +56,13 @@ class JSONScrubber {
 	 * @param object $config JSON config.
 	 * @param bool   $show_errors Show DB errors.
 	 * @param bool   $dry_run     Count the rows each rule would change instead of changing them.
+	 * @param bool   $verify      Count only the rows that still hold unscrubbed data, and write nothing.
 	 */
-	public function __construct( $config, $show_errors = true, $dry_run = false ) {
+	public function __construct( $config, $show_errors = true, $dry_run = false, $verify = false ) {
 		$this->config      = $config;
 		$this->show_errors = $show_errors;
-		$this->dry_run     = $dry_run;
+		$this->dry_run     = $dry_run || $verify;
+		$this->verify      = $verify;
 	}
 
 	/**
@@ -107,6 +116,11 @@ class JSONScrubber {
 		}
 
 		foreach ( $this->config->post_types as $post_type ) {
+			if ( isset( $post_type->action ) && 'delete' === $post_type->action && $this->verify ) {
+				$this->plan[] = Helpers\get_plan_row( $wpdb->posts, $post_type->name, 'delete', Helpers\count_rows( $wpdb->posts, $wpdb->prepare( 'post_type = %s', $post_type->name ) ) );
+				continue;
+			}
+
 			if ( isset( $post_type->action ) && 'delete' === $post_type->action ) {
 				$this->delete_posts_of_post_type( $post_type->name );
 				continue;
@@ -343,7 +357,7 @@ class JSONScrubber {
 					$rows += (int) $this->clear_option_fields( $option_name, $option->fields );
 
 				} elseif ( $this->dry_run ) {
-					$rows += Helpers\count_rows( $wpdb->options, $wpdb->prepare( 'option_name = %s', $option_name ) );
+					$rows += $this->count_rows( $wpdb->options, $wpdb->prepare( 'option_name = %s', $option_name ), $option, 'remove' === $option->action ? '' : 'option_value' );
 
 				} elseif ( 'remove' === $option->action ) {
 					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
@@ -358,7 +372,7 @@ class JSONScrubber {
 			}
 
 			if ( $this->dry_run ) {
-				$this->plan[] = Helpers\get_plan_row( $wpdb->options, $option->name, $option->action, $rows );
+				$this->add_plan_row( $wpdb->options, $option->name, $option, $rows );
 			}
 
 			$progress?->tick();
@@ -499,10 +513,8 @@ class JSONScrubber {
 			$name = $this->get_table_name( $table->name );
 
 			if ( $this->dry_run ) {
-				$rows = Helpers\count_rows( $name );
-
 				foreach ( $table->columns as $column ) {
-					$this->plan[] = Helpers\get_plan_row( $name, $column->name, $column->action, $rows );
+					$this->add_plan_row( $name, $column->name, $column, $this->count_rows( $name, '', $column, $column->name ) );
 				}
 
 				continue;
@@ -577,15 +589,51 @@ class JSONScrubber {
 
 		foreach ( $object_config->fields ?? [] as $field ) {
 			if ( 'term' === $object_type && 'description' === $field->name ) {
-				$this->plan[] = Helpers\get_plan_row( $wpdb->term_taxonomy, $field->name, $field->action, Helpers\count_rows( $wpdb->term_taxonomy, $wpdb->prepare( 'taxonomy = %s', $object_config->name ) ) );
+				$this->add_plan_row( $wpdb->term_taxonomy, $field->name, $field, $this->count_rows( $wpdb->term_taxonomy, $wpdb->prepare( 'taxonomy = %s', $object_config->name ), $field, $field->name ) );
 			} else {
-				$this->plan[] = Helpers\get_plan_row( $table, $field->name, $field->action, Helpers\count_rows( $table, $where ) );
+				$this->add_plan_row( $table, $field->name, $field, $this->count_rows( $table, $where, $field, $field->name ) );
 			}
 		}
 
 		foreach ( $object_config->meta_fields ?? [] as $meta_field ) {
-			$this->plan[] = Helpers\get_plan_row( $meta_table, $meta_field->name, $meta_field->action, Helpers\count_rows( $meta_table, $wpdb->prepare( 'meta_key = %s', $meta_field->name ) . " AND {$object_key} IN ({$ids})" ) );
+			$this->add_plan_row( $meta_table, $meta_field->name, $meta_field, $this->count_rows( $meta_table, $wpdb->prepare( 'meta_key = %s', $meta_field->name ) . " AND {$object_key} IN ({$ids})", $meta_field, 'remove' === $meta_field->action ? '' : 'meta_value' ) );
 		}
+	}
+
+	/**
+	 * Count the rows a rule touches. On verify, count only the rows whose column does not hold the scrubbed value yet.
+	 *
+	 * @param string $table  Table name.
+	 * @param string $where  SQL condition, or an empty string for every row.
+	 * @param object $rule   Field, column or option rule from the config.
+	 * @param string $column Column the rule writes, or an empty string when the rule deletes rows.
+	 * @return int
+	 */
+	protected function count_rows( string $table, string $where, object $rule, string $column = '' ) {
+		global $wpdb;
+
+		if ( $this->verify && 'faker' === $rule->action ) {
+			return 0;
+		}
+
+		if ( $this->verify && '' !== $column ) {
+			$check = $wpdb->prepare( "{$column} <> %s", 'replace' === $rule->action ? $rule->value : '' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$where = '' === $where ? $check : "( {$where} ) AND {$check}";
+		}
+
+		return Helpers\count_rows( $table, $where );
+	}
+
+	/**
+	 * Add a report row for a rule. On verify, a faker rule is not checked because its new value is random.
+	 *
+	 * @param string $table Table name.
+	 * @param string $name  Column, meta key or option name.
+	 * @param object $rule  Field, column or option rule from the config.
+	 * @param int    $rows  Row count.
+	 */
+	protected function add_plan_row( string $table, string $name, object $rule, int $rows ) {
+		$this->plan[] = Helpers\get_plan_row( $table, $name, $rule->action, $this->verify && 'faker' === $rule->action ? null : $rows );
 	}
 
 	/**

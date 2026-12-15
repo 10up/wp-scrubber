@@ -1283,6 +1283,155 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that verify counts the rows that still hold unscrubbed data, lists faker rules as not checked and writes nothing.
+	 */
+	public function test_verify_plan() {
+		global $wpdb;
+
+		$_config = [
+			'user_data'       => [
+				'fields'      => [
+					[
+						'name'   => 'user_url',
+						'action' => 'remove',
+					],
+				],
+				'meta_fields' => [
+					[
+						'name'   => 'billing_phone',
+						'action' => 'remove',
+					],
+				],
+			],
+			'post_types'      => [
+				[
+					'name'   => 'lead',
+					'action' => 'delete',
+				],
+				[
+					'name'        => 'book',
+					'fields'      => [
+						[
+							'name'       => 'post_title',
+							'action'     => 'faker',
+							'faker_type' => 'sentence',
+						],
+					],
+					'meta_fields' => [
+						[
+							'name'   => 'isbn',
+							'action' => 'replace',
+							'value'  => '000',
+						],
+					],
+				],
+			],
+			'options'         => [
+				[
+					'name'   => 'api_key',
+					'action' => 'replace',
+					'value'  => 'scrubbed',
+				],
+				[
+					'name'   => '%_token',
+					'action' => 'remove',
+				],
+				[
+					'name'   => 'widget_settings',
+					'action' => 'clear_fields',
+					'fields' => [ 'secret' ],
+				],
+			],
+			'custom_tables'   => [
+				[
+					'name'        => 'wp_orders',
+					'primary_key' => 'id',
+					'columns'     => [
+						[
+							'name'   => 'email',
+							'action' => 'remove',
+						],
+					],
+				],
+			],
+			'truncate_tables' => [ 'wp_logs' ],
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$book = "SELECT ID FROM wp_posts WHERE post_type = 'book'";
+
+		$counts = [
+			"SELECT COUNT(*) FROM wp_users WHERE ( ID IN (SELECT ID FROM wp_users) ) AND user_url <> ''" => '2',
+			"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = 'billing_phone' AND user_id IN (SELECT ID FROM wp_users)" => '0',
+			"SELECT COUNT(*) FROM wp_posts WHERE post_type = 'lead'" => '4',
+			"SELECT COUNT(*) FROM wp_postmeta WHERE ( meta_key = 'isbn' AND post_id IN ({$book}) ) AND meta_value <> '000'" => '3',
+			"SELECT COUNT(*) FROM wp_options WHERE ( option_name = 'api_key' ) AND option_value <> 'scrubbed'" => '0',
+			"SELECT option_value FROM wp_options WHERE option_name = 'widget_settings'" => 'a:2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}',
+			"SELECT COUNT(*) FROM wp_orders WHERE email <> ''" => '0',
+			'SELECT COUNT(*) FROM wp_logs' => '5',
+		];
+
+		$wpdb           = Mockery::mock( 'WPDB' );
+		$wpdb->prefix   = 'wp_';
+		$wpdb->users    = 'wp_users';
+		$wpdb->usermeta = 'wp_usermeta';
+		$wpdb->posts    = 'wp_posts';
+		$wpdb->postmeta = 'wp_postmeta';
+		$wpdb->options  = 'wp_options';
+
+		$this->mock_esc_like( $wpdb );
+
+		$wpdb->shouldReceive( 'prepare' )
+			->andReturnUsing(
+				function ( $query, ...$args ) {
+					return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_var' )
+			->andReturnUsing(
+				function ( $query ) use ( $counts ) {
+					return $counts[ $query ];
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_col' )
+			->once()
+			->with( "SELECT option_name FROM wp_options WHERE option_name LIKE '%\\_token'" )
+			->andReturn( [] );
+
+		$wpdb->shouldNotReceive( 'update', 'delete', 'query', 'insert' );
+
+		WP_Mock::userFunction( 'is_serialized' )->andReturn( true );
+		WP_Mock::userFunction( 'post_type_exists' )->never();
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->never();
+
+		$scrubber = new JSONScrubber( $config, true, false, true );
+		$scrubber->scrub_users();
+		$scrubber->scrub_post_types();
+		$scrubber->scrub_options();
+		$scrubber->scrub_custom_tables();
+		$scrubber->truncate_tables();
+
+		$this->assertSame(
+			[
+				[ 'wp_users', 'user_url', 'remove', 2 ],
+				[ 'wp_usermeta', 'billing_phone', 'remove', 0 ],
+				[ 'wp_posts', 'lead', 'delete', 4 ],
+				[ 'wp_posts', 'post_title', 'faker', 'not checked' ],
+				[ 'wp_postmeta', 'isbn', 'replace', 3 ],
+				[ 'wp_options', 'api_key', 'replace', 0 ],
+				[ 'wp_options', '%_token', 'remove', 0 ],
+				[ 'wp_options', 'widget_settings', 'clear_fields', 0 ],
+				[ 'wp_orders', 'email', 'remove', 0 ],
+				[ 'wp_logs', '*', 'truncate', 5 ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+		$this->assertConditionsMet();
+	}
+
+	/**
 	 * Test that get_plan is empty for an empty config.
 	 */
 	public function test_get_plan_no_config() {

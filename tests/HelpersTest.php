@@ -8,6 +8,7 @@
 use WP_Mock\Tools\TestCase;
 
 use function TenUpWPScrubber\Helpers\get_default_plan;
+use function TenUpWPScrubber\Helpers\get_dummy_users;
 use function TenUpWPScrubber\Helpers\scrub_comments;
 use function TenUpWPScrubber\Helpers\scrub_sensitive_data;
 use function TenUpWPScrubber\Helpers\scrub_users;
@@ -265,6 +266,90 @@ class HelpersTest extends TestCase {
 			$plan
 		);
 		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that verify counts only users, meta and options that still hold unscrubbed data, and keeps allowed users.
+	 */
+	public function test_get_default_plan_verify() {
+		global $wpdb;
+
+		$dummy = get_dummy_users();
+
+		$this->mock_plan_wpdb(
+			[
+				"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = 'description' AND meta_value <> ''" => '2',
+				"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = '_new_email'" => '1',
+				"SELECT COUNT(*) FROM wp_options WHERE option_name = 'admin_email' AND option_value <> 'admin@example.com'" => '1',
+			]
+		);
+
+		$users = [
+			[
+				'ID'         => '1',
+				'user_login' => $dummy[1]['username'],
+				'user_email' => $dummy[1]['email'],
+			],
+			[
+				'ID'         => '2',
+				'user_login' => 'jane',
+				'user_email' => 'jane@gmail.com',
+			],
+			[
+				'ID'         => '3',
+				'user_login' => 'staff',
+				'user_email' => 'staff@10up.com',
+			],
+		];
+
+		$meta = [
+			'first_name' => [
+				[
+					'user_id'    => '1',
+					'meta_value' => $dummy[1]['first_name'],
+				],
+				[
+					'user_id'    => '2',
+					'meta_value' => 'Jane',
+				],
+			],
+			'nickname'   => [
+				[
+					'user_id'    => '1002',
+					'meta_value' => $dummy[2]['first_name'],
+				],
+			],
+		];
+
+		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
+			function ( $query ) use ( $users, $meta ) {
+				if ( preg_match( "/meta_key = '(\\w+)'/", $query, $match ) ) {
+					return $meta[ $match[1] ] ?? [];
+				}
+
+				return str_contains( $query, 'ID > 0 ' ) ? $users : [];
+			}
+		);
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$this->assertSame(
+			[
+				[ 'wp_users', 'user_email', 'replace', 1 ],
+				[ 'wp_usermeta', 'description', 'clear', 2 ],
+				[ 'wp_usermeta', 'session_tokens', 'clear', 0 ],
+				[ 'wp_usermeta', '_application_passwords', 'delete', 0 ],
+				[ 'wp_usermeta', 'community-events-location', 'delete', 0 ],
+				[ 'wp_usermeta', '_new_email', 'delete', 1 ],
+				[ 'wp_usermeta', 'first_name', 'replace', 1 ],
+				[ 'wp_usermeta', 'last_name', 'replace', 0 ],
+				[ 'wp_usermeta', 'nickname', 'replace', 0 ],
+				[ 'wp_options', 'admin_email', 'replace', 1 ],
+				[ 'wp_options', 'new_admin_email', 'delete', 0 ],
+				[ 'wp_options', 'adminhash', 'delete', 0 ],
+			],
+			array_map( 'array_values', get_default_plan( [ 'users' ], [ '10up.com' ], [], true ) )
+		);
 	}
 
 	/**

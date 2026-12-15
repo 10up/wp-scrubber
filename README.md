@@ -61,6 +61,26 @@ wp site list --field=url | xargs -n1 -I % wp --url=% cache flush
 wp cache flush --network
 ```
 
+## Verify a Scrub
+
+After a scrub, run `wp scrub verify` to check that no unscrubbed data is left. It runs the same rules as `wp scrub all`, including the JSON config, as a read-only check. It writes nothing and does not fire `wp_scrubber_before_scrub` or `wp_scrubber_after_scrub`.
+
+```
+wp scrub verify
+wp scrub verify --format=json
+```
+
+It lists each rule with the number of rows that still hold unscrubbed data. It exits with an error when any rule has rows left, and with success when all are 0. With `--format=json` the success message is left out, so the output stays valid JSON. It takes the same `--allowed-domains`, `--allowed-emails`, `--config` and `--ignore-config` options as `wp scrub all`. Use the same values as the scrub, or users kept by the scrub are reported as left.
+
+What counts as left:
+ * Users: users the scrub does not keep (allowed domains and emails) whose email is not the dummy email the scrub writes for their ID.
+ * User meta `first_name`, `last_name` and `nickname`: rows that do not hold the dummy value the scrub writes for their user.
+ * Emptied user meta: rows that are not empty. Replaced `admin_email` options and network meta: rows that are not `admin@example.com`.
+ * Deleted meta keys and options, `remove` meta fields and options (including `%` patterns), post types with `delete`, emptied tables and `truncate_tables`: rows that still exist.
+ * `remove` fields and columns: rows that are not empty. `replace` fields, meta fields, columns and options: rows that do not hold the replacement value.
+ * `clear_fields` options: options where a listed field is not empty.
+ * `faker` rules write random values, so they cannot be checked and are listed as `not checked`.
+
 ## CLI Arguments
 
  * `--allowed-domains` - Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. `10up.com` and `get10up.com` are ignored by default.

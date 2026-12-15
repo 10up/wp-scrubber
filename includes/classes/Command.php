@@ -22,9 +22,10 @@ class Command extends WP_CLI_Command {
 	 * @param array $modes      Areas to scrub
 	 * @param array $args       Positional arguments passed to the command.
 	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param bool  $verify     Report the rows that still hold unscrubbed data instead of scrubbing.
 	 * @return mixed
 	 */
-	protected function scrub( $modes, $args, $assoc_args ) {
+	protected function scrub( $modes, $args, $assoc_args, $verify = false ) {
 		if ( ! defined( 'WP_IMPORTING' ) ) {
 			define( 'WP_IMPORTING', true );
 		}
@@ -75,14 +76,19 @@ class Command extends WP_CLI_Command {
 			$allowed_emails = array_merge( $allowed_emails, explode( ',', $assoc_args['allowed-emails'] ) );
 		}
 
-		if ( ! empty( $assoc_args['dry-run'] ) ) {
-			$plan = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails );
+		if ( $verify || ! empty( $assoc_args['dry-run'] ) ) {
+			$plan = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails, $verify );
 
 			if ( $use_config ) {
-				$plan = array_merge( $plan, $this->from_config( $this->load_config( $assoc_args ), $assoc_args ) );
+				$plan = array_merge( $plan, $this->from_config( $this->load_config( $assoc_args ), $assoc_args, $verify ) );
 			}
 
 			$this->report( $plan, $assoc_args['format'] );
+
+			if ( $verify ) {
+				$this->check( $plan, $assoc_args['format'] );
+			}
+
 			return;
 		}
 
@@ -245,6 +251,65 @@ class Command extends WP_CLI_Command {
 	}
 
 	/**
+	 * Check that a scrub left no unscrubbed data, with the same rules as `all`. Writes nothing.
+	 *
+	 * Lists every rule with the rows that still hold unscrubbed data. Exits with an error when any rule has rows left. Rules that write random values (faker) are listed as not checked.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--allowed-domains]
+	 * : Comma separated list of email domains. Users with this email domain are kept by the scrub and are not checked. 10up.com and get10up.com are allowed by default.
+	 *
+	 * [--allowed-emails]
+	 * : Comma separated list of email addresses. Users with this email are kept by the scrub and are not checked.
+	 *
+	 * [--config=<file>]
+	 * : Path to the JSON config file. A relative path is relative to wp-content/. An absolute path is used as is. Defaults to wp-scrubber.json in wp-content/.
+	 *
+	 * [--ignore-config]
+	 * : Do not use the wp-scrubber.json file in wp-content/.
+	 *
+	 * [--format=<format>]
+	 * : Output format of the report.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp scrub verify
+	 *     wp scrub verify --format=json
+	 *
+	 * @param array $args       Positional arguments passed to the command.
+	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @return void
+	 */
+	public function verify( $args, $assoc_args ) {
+		$this->scrub( [ 'users', 'comments' ], $args, $assoc_args, true );
+	}
+
+	/**
+	 * Exit with an error when any report row has rows left.
+	 *
+	 * @param array  $plan   Report rows.
+	 * @param string $format Output format.
+	 */
+	protected function check( $plan, $format ) {
+		$remaining = array_sum( array_filter( array_column( $plan, 'rows' ), 'is_int' ) );
+
+		if ( 0 < $remaining ) {
+			WP_CLI::error( "{$remaining} rows still hold unscrubbed data." );
+		}
+
+		if ( 'json' !== $format ) {
+			WP_CLI::success( 'No unscrubbed data found.' );
+		}
+	}
+
+	/**
 	 * Get the path to the JSON config file.
 	 *
 	 * @param array $assoc_args Associative arguments passed to the command.
@@ -305,13 +370,14 @@ class Command extends WP_CLI_Command {
 	 *
 	 * @param object $config     Config object.
 	 * @param array  $assoc_args Associative arguments passed to the command.
+	 * @param bool   $verify     Count only the rows that still hold unscrubbed data.
 	 * @return array Dry run report rows.
 	 */
-	protected function from_config( $config, $assoc_args ) {
+	protected function from_config( $config, $assoc_args, $verify = false ) {
 		global $wpdb;
 
 		$show_errors = empty( $assoc_args['ignore-db-errors'] );
-		$dry_run     = ! empty( $assoc_args['dry-run'] );
+		$dry_run     = $verify || ! empty( $assoc_args['dry-run'] );
 		$plan        = [];
 
 		if ( is_multisite() ) {
@@ -323,7 +389,7 @@ class Command extends WP_CLI_Command {
 					WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
 				}
 
-				$plan = array_merge( $plan, $this->scrub_config( $config, $show_errors, $dry_run ) );
+				$plan = array_merge( $plan, $this->scrub_config( $config, $show_errors, $dry_run, $verify ) );
 
 				if ( ! $dry_run ) {
 					WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Finished scrubbing blog ' . get_home_url() . PHP_EOL . WP_CLI::colorize( '%n' ) );
@@ -332,7 +398,7 @@ class Command extends WP_CLI_Command {
 				restore_current_blog();
 			}
 		} else {
-			$plan = $this->scrub_config( $config, $show_errors, $dry_run );
+			$plan = $this->scrub_config( $config, $show_errors, $dry_run, $verify );
 		}
 
 		if ( ! $dry_run ) {
@@ -348,10 +414,11 @@ class Command extends WP_CLI_Command {
 	 * @param object $config      Config object.
 	 * @param bool   $show_errors Show errors.
 	 * @param bool   $dry_run     Count the rows each rule would change instead of changing them.
+	 * @param bool   $verify      Count only the rows that still hold unscrubbed data.
 	 * @return array Dry run report rows.
 	 */
-	protected function scrub_config( $config, $show_errors, $dry_run = false ) {
-		$scrubber = new JSONScrubber( $config, $show_errors, $dry_run );
+	protected function scrub_config( $config, $show_errors, $dry_run = false, $verify = false ) {
+		$scrubber = new JSONScrubber( $config, $show_errors, $dry_run, $verify );
 		$scrubber->scrub_users();
 		$scrubber->scrub_post_types();
 		$scrubber->scrub_taxonomies();

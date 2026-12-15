@@ -298,4 +298,166 @@ class CommandTest extends TestCase {
 
 		$this->assertSame( [ [ 'wp_options' ], [ 'wp_2_options' ] ], $method->invoke( $command, (object) [], [ 'dry-run' => true ] ) );
 	}
+
+	/**
+	 * Mock $wpdb for verify: no users or user meta, and the given count for every COUNT query.
+	 *
+	 * @param string $comments Rows left in the comments table.
+	 * @return void
+	 */
+	private function mock_verify( $comments ) {
+		global $wpdb;
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->users       = 'wp_users';
+		$wpdb->usermeta    = 'wp_usermeta';
+		$wpdb->options     = 'wp_options';
+		$wpdb->comments    = 'wp_comments';
+		$wpdb->commentmeta = 'wp_commentmeta';
+
+		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
+			function ( $query, ...$args ) {
+				return vsprintf( str_replace( '%s', "'%s'", $query ), $args );
+			}
+		);
+		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
+			function ( $query ) use ( $comments ) {
+				return 'SELECT COUNT(*) FROM wp_comments' === $query ? $comments : '0';
+			}
+		);
+		$wpdb->shouldNotReceive( 'query', 'update', 'delete', 'insert', 'replace' );
+
+		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
+			function ( $args, $defaults ) {
+				return array_merge( $defaults, $args );
+			}
+		);
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+		WP_Mock::userFunction( 'wp_get_environment_type' )->never();
+		WP_Mock::userFunction( 'wp_cache_flush' )->never();
+	}
+
+	/**
+	 * Get a command that records the report instead of printing it.
+	 *
+	 * @param array $reported Set to the report rows and format.
+	 * @return Command
+	 */
+	private function verify_command( &$reported ) {
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'report' ] )
+			->getMock();
+
+		$command->expects( $this->once() )
+			->method( 'report' )
+			->willReturnCallback(
+				function ( $plan, $format ) use ( &$reported ) {
+					$reported = [ $plan, $format ];
+				}
+			);
+
+		return $command;
+	}
+
+	/**
+	 * Test that verify succeeds when no rule has rows left, and writes nothing.
+	 */
+	public function test_verify_passes_and_writes_nothing() {
+		$this->mock_verify( '0' );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'success' )->once()->with( 'No unscrubbed data found.' );
+		$logger->shouldNotReceive( 'error' );
+		WP_CLI::set_logger( $logger );
+
+		$reported = null;
+		$this->verify_command( $reported )->verify( [], [ 'ignore-config' => true ] );
+
+		$this->assertSame( 'table', $reported[1] );
+		$this->assertSame( [ 0 ], array_values( array_unique( array_column( $reported[0], 'rows' ) ) ) );
+		$this->assertContains(
+			[
+				'table'  => 'wp_comments',
+				'name'   => '*',
+				'action' => 'truncate',
+				'rows'   => 0,
+			],
+			$reported[0]
+		);
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that verify exits with an error when a rule has rows left.
+	 */
+	public function test_verify_fails_when_rows_are_left() {
+		$this->mock_verify( '3' );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'error' )
+			->once()
+			->with( '3 rows still hold unscrubbed data.' )
+			->andThrow( new RuntimeException( 'halt' ) );
+		$logger->shouldNotReceive( 'success' );
+		WP_CLI::set_logger( $logger );
+
+		$reported = null;
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'halt' );
+
+		$this->verify_command( $reported )->verify( [], [ 'ignore-config' => true ] );
+	}
+
+	/**
+	 * Test that verify prints the report as JSON and keeps stdout valid JSON on success.
+	 */
+	public function test_verify_json_format() {
+		$this->mock_verify( '0' );
+
+		$logger = Mockery::mock();
+		$logger->shouldNotReceive( 'success', 'error' );
+		WP_CLI::set_logger( $logger );
+
+		$reported = null;
+		$this->verify_command( $reported )->verify(
+			[],
+			[
+				'ignore-config' => true,
+				'format'        => 'json',
+			]
+		);
+
+		$this->assertSame( 'json', $reported[1] );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that verify runs the config rules in verify mode.
+	 */
+	public function test_verify_runs_config_in_verify_mode() {
+		$this->mock_verify( '0' );
+
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'success' )->once();
+		WP_CLI::set_logger( $logger );
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'load_config', 'scrub_config', 'report' ] )
+			->getMock();
+
+		$command->expects( $this->once() )->method( 'load_config' )->willReturn( (object) [] );
+		$command->expects( $this->once() )
+			->method( 'scrub_config' )
+			->with( (object) [], true, true, true )
+			->willReturn( [] );
+
+		$command->verify( [], [ 'config' => 'wp-scrubber.json' ] );
+	}
 }
