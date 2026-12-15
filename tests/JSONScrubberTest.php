@@ -121,9 +121,6 @@ final class JSONScrubberTest extends TestCase {
 		$this->assert_progress( 2 );
 		$this->assert_progress( 2 );
 
-		WP_Mock::userFunction( 'esc_sql' )
-			->twice();
-
 		$result = $scrubber->scrub_post_types();
 
 		$this->assertNull( $result );

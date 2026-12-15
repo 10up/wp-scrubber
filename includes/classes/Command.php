@@ -12,6 +12,8 @@ use WP_CLI_Command;
 
 /**
  * Register migration commands.
+ *
+ * @phpstan-import-type Config from JSONScrubber
  */
 class Command extends WP_CLI_Command {
 
@@ -19,12 +21,12 @@ class Command extends WP_CLI_Command {
 	/**
 	 * Run scrubbing functions.
 	 *
-	 * @param array $modes      Areas to scrub
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
-	 * @return mixed
+	 * @param string[]                   $modes      Areas to scrub
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
+	 * @return void
 	 */
-	protected function scrub( $modes, $args, $assoc_args ) {
+	protected function scrub( array $modes, array $args, array $assoc_args ): void {
 		if ( ! defined( 'WP_IMPORTING' ) ) {
 			define( 'WP_IMPORTING', true );
 		}
@@ -33,6 +35,7 @@ class Command extends WP_CLI_Command {
 			define( 'WP_ADMIN', true );
 		}
 
+		/** @var array<string, string|bool|null> $defaults */
 		$defaults = apply_filters(
 			'wp_scrubber_scrub_all_defaults',
 			array(
@@ -45,6 +48,7 @@ class Command extends WP_CLI_Command {
 			)
 		);
 
+		/** @var array<string, string|bool|null> $assoc_args */
 		$assoc_args    = wp_parse_args( $assoc_args, $defaults );
 		$use_config    = ! empty( $assoc_args['config'] );
 		$ignore_config = ! empty( $assoc_args['ignore-config'] );
@@ -71,12 +75,12 @@ class Command extends WP_CLI_Command {
 
 		// Add additional email domains which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-domains'] ) ) {
-			$allowed_domains = array_merge( $allowed_domains, explode( ',', $assoc_args['allowed-domains'] ) );
+			$allowed_domains = array_merge( $allowed_domains, explode( ',', (string) $assoc_args['allowed-domains'] ) );
 		}
 
 		// Add user emails which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-emails'] ) ) {
-			$allowed_emails = array_merge( $allowed_emails, explode( ',', $assoc_args['allowed-emails'] ) );
+			$allowed_emails = array_merge( $allowed_emails, explode( ',', (string) $assoc_args['allowed-emails'] ) );
 		}
 
 		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
@@ -87,6 +91,7 @@ class Command extends WP_CLI_Command {
 		}
 
 		// Limit the plugin on sites with large database sizes.
+		/** @var int $size_limit */
 		$size_limit = apply_filters( 'wp_scrubber_db_size_limit', 2000 );
 		if ( $size_limit < Helpers\get_database_size() && empty( $assoc_args['ignore-size-limit'] ) ) {
 			WP_CLI::error( "This database is larger than {$size_limit}MB. Ignore this warning with `--ignore-size-limit`" );
@@ -124,11 +129,11 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-db-errors]
 	 * : Ignore scrubbing errors during runtime.
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	public function all( $args, $assoc_args ) {
+	public function all( array $args, array $assoc_args ): void {
 		$this->scrub( [ 'users', 'comments' ], $args, $assoc_args );
 	}
 
@@ -146,11 +151,11 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-size-limit]
 	 * : Ignore the database size limit.
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	public function users( $args, $assoc_args ) {
+	public function users( array $args, array $assoc_args ): void {
 		$this->scrub( [ 'users' ], $args, $assoc_args );
 	}
 
@@ -162,11 +167,11 @@ class Command extends WP_CLI_Command {
 	 * [--ignore-size-limit]
 	 * : Ignore the database size limit.
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                   $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	public function comments( $args, $assoc_args ) {
+	public function comments( array $args, array $assoc_args ): void {
 		$this->scrub( [ 'comments' ], $args, $assoc_args );
 	}
 
@@ -178,11 +183,12 @@ class Command extends WP_CLI_Command {
 	 * [<path>]
 	 * : Path to the JSON config file relative to wp-content/ - Defaults to wp-scrubber.json
 	 *
-	 * @param array $args       Positional arguments passed to the command.
-	 * @param array $assoc_args Associative arguments passed to the command.
+	 * @param string[]                        $args       Positional arguments passed to the command.
+	 * @param array<string, string|bool|null> $assoc_args Associative arguments passed to the command.
 	 * @return void
 	 */
-	protected function from_config( $args, $assoc_args ) {
+	protected function from_config( array $args, array $assoc_args ): void {
+		/** @var \wpdb $wpdb */
 		global $wpdb;
 
 		$config_file = 'wp-scrubber.json';
@@ -206,8 +212,13 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( 'File is not readable: ' . $config_path );
 		}
 
-		$config_json   = file_get_contents( $config_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		$config        = json_decode( $config_json );
+		$config = json_decode( (string) file_get_contents( $config_path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+
+		if ( ! $config instanceof \stdClass ) {
+			WP_CLI::error( 'Config file is not a JSON object: ' . $config_path );
+			return;
+		}
+
 		$validation    = new JSONValidation( $config );
 		$config_errors = $validation->get_errors();
 
@@ -218,10 +229,13 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( 'Errors found in config file. Please correct them and try again.' );
 		}
 
+		/** @var Config $config */
+
 		if ( is_multisite() ) {
+			/** @var numeric-string[] $blog_ids */
 			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
 			foreach ( $blog_ids as $blog_id ) {
-				switch_to_blog( $blog_id );
+				switch_to_blog( (int) $blog_id );
 				WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Starting scrubbing blog ' . get_home_url() . WP_CLI::colorize( '%n' ) );
 				$this->scrub_config( $config, $show_errors );
 				WP_CLI::log( WP_CLI::colorize( '%y' ) . 'Finished scrubbing blog ' . get_home_url() . PHP_EOL . WP_CLI::colorize( '%n' ) );
@@ -238,9 +252,10 @@ class Command extends WP_CLI_Command {
 	 * Scrub config.
 	 *
 	 * @param object $config      Config object.
+	 * @phpstan-param Config $config
 	 * @param bool   $show_errors Show errors.
 	 */
-	protected function scrub_config( $config, $show_errors ) {
+	protected function scrub_config( object $config, bool $show_errors ): void {
 		$scrubber = new JSONScrubber( $config, $show_errors );
 		$scrubber->scrub_users();
 		$scrubber->scrub_post_types();

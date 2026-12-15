@@ -1,10 +1,14 @@
 parameters:
-	level: 5
+	level: max
 	paths:
 		- includes/
 		- plugin.php
 	scanFiles:
 		- vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
 		- vendor/wp-cli/wp-cli/php/utils.php
+	bootstrapFiles:
+		- phpstan-bootstrap.php
+	dynamicConstantNames:
+		- WP_CONTENT_DIR
 	ignoreErrors:
-		- '#Constant WP_CONTENT_DIR not found#'
+		- '#Call to an undefined method cli\\progress\\Bar\|WP_CLI\\NoOp::(tick|finish)\(\)#'

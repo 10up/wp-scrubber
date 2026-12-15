@@ -12,17 +12,12 @@ namespace TenUpWPScrubber\Core;
  *
  * @return void
  */
-function setup() {
-	// phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames
-	$n = function ( $function ) {
-		return __NAMESPACE__ . "\\$function";
-	};
-
+function setup(): void {
 	if ( defined( 'WP_CLI' ) && WP_CLI ) {
 		\WP_CLI::add_command( 'scrub', '\TenUpWPScrubber\Command' );
 
 		if ( defined( 'VIP_GO_APP_ENVIRONMENT' ) ) {
-			add_action( 'vip_datasync_cleanup', $n( 'vip_scrub_data' ) );
+			add_action( 'vip_datasync_cleanup', __NAMESPACE__ . '\\vip_scrub_data' );
 		}
 	}
 
@@ -31,7 +26,11 @@ function setup() {
 
 /**
  * Scrub data on WP VIP data sync
+ *
+ * @return void
  */
-function vip_scrub_data() {
-	\WP_CLI::runCommand( apply_filters( 'wp_scrubber_vip_cleanup_command', 'scrub all' ) );
+function vip_scrub_data(): void {
+	/** @var string $command */
+	$command = apply_filters( 'wp_scrubber_vip_cleanup_command', 'scrub all' );
+	\WP_CLI::runCommand( $command );
 }

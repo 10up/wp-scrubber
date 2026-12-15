@@ -12,30 +12,36 @@ use WP_CLI;
 /**
  * Class JSONScrubber
  * Handles scrubbing for the JSON config.
+ *
+ * @phpstan-type Field object{name: string, action: string, value?: mixed, faker_type?: string}
+ * @phpstan-type ObjectConfig object{name: string, fields?: list<Field>, meta_fields?: list<Field>}
+ * @phpstan-type TableConfig object{name: string, primary_key: string, columns: list<Field>}
+ * @phpstan-type Config \stdClass&object{user_data?: ObjectConfig, post_types?: list<ObjectConfig>, taxonomies?: list<ObjectConfig>, options?: list<Field>, custom_tables?: list<TableConfig>, truncate_tables?: list<string>}
  */
 class JSONScrubber {
 
 	/**
 	 * JSON config.
 	 *
-	 * @var object
+	 * @var Config
 	 */
-	protected $config;
+	protected object $config;
 
 	/**
 	 * Show errors.
 	 *
 	 * @var bool
 	 */
-	protected $show_errors;
+	protected bool $show_errors;
 
 	/**
 	 * Constructor.
 	 *
-	 * @param object $config JSON config.
+	 * @param object $config      JSON config.
+	 * @phpstan-param Config $config
 	 * @param bool   $show_errors Show DB errors.
 	 */
-	public function __construct( $config, $show_errors = true ) {
+	public function __construct( object $config, bool $show_errors = true ) {
 		$this->config      = $config;
 		$this->show_errors = $show_errors;
 	}
@@ -43,7 +49,7 @@ class JSONScrubber {
 	/**
 	 * Scrub user data.
 	 */
-	public function scrub_users() {
+	public function scrub_users(): void {
 		if ( empty( $this->config->user_data ) ) {
 			return;
 		}
@@ -67,7 +73,7 @@ class JSONScrubber {
 	/**
 	 * Scrub post types.
 	 */
-	public function scrub_post_types() {
+	public function scrub_post_types(): void {
 		if ( empty( $this->config->post_types ) ) {
 			return;
 		}
@@ -108,7 +114,7 @@ class JSONScrubber {
 	/**
 	 * Scrub taxonomies.
 	 */
-	public function scrub_taxonomies() {
+	public function scrub_taxonomies(): void {
 		if ( empty( $this->config->taxonomies ) ) {
 			return;
 		}
@@ -134,7 +140,8 @@ class JSONScrubber {
 	/**
 	 * Scrub options.
 	 */
-	public function scrub_options() {
+	public function scrub_options(): void {
+		/** @var \wpdb $wpdb */
 		global $wpdb;
 
 		if ( empty( $this->config->options ) ) {
@@ -165,7 +172,8 @@ class JSONScrubber {
 	/**
 	 * Scrub custom tables.
 	 */
-	public function scrub_custom_tables() {
+	public function scrub_custom_tables(): void {
+		/** @var \wpdb $wpdb */
 		global $wpdb;
 
 		if ( empty( $this->config->custom_tables ) ) {
@@ -177,7 +185,7 @@ class JSONScrubber {
 
 			// For multisite, replace the table prefix, otherwise we need to list all tables for all sites and that's a pain.
 			if ( str_starts_with( $name, 'wp_' ) ) {
-				$name = preg_replace( '/^wp_/', $wpdb->prefix, $name );
+				$name = (string) preg_replace( '/^wp_/', $wpdb->prefix, $name );
 			}
 
 			$pk       = $table->primary_key;
@@ -204,7 +212,8 @@ class JSONScrubber {
 	/**
 	 * Truncate tables.
 	 */
-	public function truncate_tables() {
+	public function truncate_tables(): void {
+		/** @var \wpdb $wpdb */
 		global $wpdb;
 
 		if ( empty( $this->config->truncate_tables ) ) {
@@ -235,9 +244,12 @@ class JSONScrubber {
 	 *
 	 * TODO: add error messages instead of false returns
 	 *
+	 * @phpstan-param ObjectConfig $object_config
+	 *
 	 * @return bool|\WP_Error The result of the scrub operation. True on success, false or WP_Error on failure.
 	 */
-	protected function scrub_object_by_type( int $object_id, object $object_config, string $object_type ) {
+	protected function scrub_object_by_type( int $object_id, object $object_config, string $object_type ): bool|\WP_Error {
+		/** @var \wpdb $wpdb */
 		global $wpdb;
 
 		switch ( $object_type ) {
@@ -304,13 +316,16 @@ class JSONScrubber {
 	/**
 	 * Scrub the meta field.
 	 *
-	 * @param int    $object_id     The object ID.
+	 * @param int    $object_id    The object ID.
 	 * @param object $field_config The field configuration object.
 	 * @param string $object_type  The object type.
 	 *
+	 * @phpstan-param Field $field_config
+	 *
 	 * @return bool|\WP_Error The result of the scrub operation. True on success, false or WP_Error on failure.
 	 */
-	protected function scrub_meta_field( int $object_id, object $field_config, string $object_type ) {
+	protected function scrub_meta_field( int $object_id, object $field_config, string $object_type ): bool|\WP_Error {
+		/** @var \wpdb $wpdb */
 		global $wpdb;
 
 		$meta_key = $field_config->name;
@@ -365,9 +380,11 @@ class JSONScrubber {
 	 *
 	 * @param object $field The field object.
 	 *
+	 * @phpstan-param Field $field
+	 *
 	 * @return mixed The data for the field.
 	 */
-	protected function get_field_data_by_action( object $field ) {
+	protected function get_field_data_by_action( object $field ): mixed {
 		$data = null;
 
 		switch ( $field->action ) {
@@ -376,11 +393,11 @@ class JSONScrubber {
 				break;
 
 			case 'replace':
-				$data = $field->value;
+				$data = $field->value ?? null;
 				break;
 
 			case 'faker':
-				$data = Helpers\get_fake_data( $field->faker_type );
+				$data = Helpers\get_fake_data( $field->faker_type ?? '' );
 				break;
 		}
 
