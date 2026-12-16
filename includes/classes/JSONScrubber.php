@@ -674,24 +674,41 @@ class JSONScrubber {
 	 * @return bool
 	 */
 	protected function is_missing_on_site( string $table ): bool {
-		/** @var \wpdb $wpdb */
-		global $wpdb;
-
-		return is_multisite() && ! $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+		return is_multisite() && ! $this->table_exists( $table );
 	}
 
 	/**
-	 * Replace the default table prefix with the current site prefix.
+	 * Whether a table exists on the current site.
 	 *
-	 * @param string $name Table name.
-	 * @return string
+	 * @param string $table Table name with the site prefix.
+	 * @return bool
 	 */
-	protected function get_table_name( string $name ): string {
+	protected function table_exists( string $table ): bool {
 		/** @var \wpdb $wpdb */
 		global $wpdb;
 
-		if ( str_starts_with( $name, 'wp_' ) ) {
-			$name = (string) preg_replace( '/^wp_/', $wpdb->prefix, $name );
+		return (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+
+	/**
+	 * Replace the base table prefix, or the default wp_ prefix, with a site prefix.
+	 *
+	 * @param string      $name   Table name.
+	 * @param string|null $prefix Site prefix. Defaults to the current site prefix.
+	 * @return string
+	 */
+	public function get_table_name( string $name, ?string $prefix = null ): string {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		$prefixes = [ $wpdb->base_prefix, 'wp_' ];
+
+		usort( $prefixes, fn( string $a, string $b ): int => strlen( $b ) <=> strlen( $a ) );
+
+		foreach ( $prefixes as $base ) {
+			if ( '' !== $base && str_starts_with( $name, $base ) ) {
+				return ( $prefix ?? $wpdb->prefix ) . substr( $name, strlen( $base ) );
+			}
 		}
 
 		return $name;

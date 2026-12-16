@@ -953,6 +953,8 @@ final class JSONScrubberTest extends TestCase {
 	 * this allows us to test the main scrubbing method in isolation.
 	 */
 	public function test_scrub_custom_tables() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
 		global $wpdb;
 
 		$_config  = [
@@ -974,7 +976,8 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb = Mockery::mock( 'WPDB' );
 
-		$wpdb->prefix = 'wp_1_';
+		$wpdb->prefix      = 'wp_1_';
+		$wpdb->base_prefix = 'wp_';
 
 		$wpdb->shouldReceive( 'get_col' )
 			->once()
@@ -1033,6 +1036,8 @@ final class JSONScrubberTest extends TestCase {
 	 * Tests results for main table truncation method.
 	 */
 	public function test_truncate_tables() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
 		global $wpdb;
 
 		$_config  = [
@@ -1045,8 +1050,9 @@ final class JSONScrubberTest extends TestCase {
 		$config   = json_decode( json_encode( $_config ) );
 		$scrubber = new TestScrubber( $config, false );
 
-		$wpdb         = Mockery::mock( 'WPDB' );
-		$wpdb->prefix = 'wp_1_';
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_1_';
+		$wpdb->base_prefix = 'wp_';
 
 		$wpdb->shouldReceive( 'query' )
 			->once()
@@ -1075,6 +1081,8 @@ final class JSONScrubberTest extends TestCase {
 	 * Test that a dry run walks every rule, counts the rows it would change and writes nothing.
 	 */
 	public function test_dry_run_plan() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
 		global $wpdb;
 
 		$_config = [
@@ -1180,6 +1188,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb                = Mockery::mock( 'WPDB' );
 		$wpdb->prefix        = 'wp_';
+		$wpdb->base_prefix   = 'wp_';
 		$wpdb->users         = 'wp_users';
 		$wpdb->usermeta      = 'wp_usermeta';
 		$wpdb->posts         = 'wp_posts';
@@ -1289,6 +1298,8 @@ final class JSONScrubberTest extends TestCase {
 	 * Test that verify counts the rows that still hold unscrubbed data, lists faker rules as not checked and writes nothing.
 	 */
 	public function test_verify_plan() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
 		global $wpdb;
 
 		$_config = [
@@ -1374,13 +1385,14 @@ final class JSONScrubberTest extends TestCase {
 			'SELECT COUNT(*) FROM wp_logs' => '5',
 		];
 
-		$wpdb           = Mockery::mock( 'WPDB' );
-		$wpdb->prefix   = 'wp_';
-		$wpdb->users    = 'wp_users';
-		$wpdb->usermeta = 'wp_usermeta';
-		$wpdb->posts    = 'wp_posts';
-		$wpdb->postmeta = 'wp_postmeta';
-		$wpdb->options  = 'wp_options';
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
+		$wpdb->users       = 'wp_users';
+		$wpdb->usermeta    = 'wp_usermeta';
+		$wpdb->posts       = 'wp_posts';
+		$wpdb->postmeta    = 'wp_postmeta';
+		$wpdb->options     = 'wp_options';
 
 		$this->mock_esc_like( $wpdb );
 
@@ -1438,13 +1450,16 @@ final class JSONScrubberTest extends TestCase {
 	 * Test that verify reports a failed count, such as a missing table or column, as an error.
 	 */
 	public function test_verify_plan_reports_failed_count_as_error() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
 		global $wpdb;
 
 		$config = json_decode( '{"options":[{"name":"api_key","action":"remove"}],"custom_tables":[{"name":"wp_acme_contacts","primary_key":"id","columns":[{"name":"emial","action":"remove"}]}],"truncate_tables":["wp_missing"]}' );
 
-		$wpdb          = Mockery::mock( 'WPDB' );
-		$wpdb->prefix  = 'wp_2_';
-		$wpdb->options = 'wp_2_options';
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_2_';
+		$wpdb->base_prefix = 'wp_';
+		$wpdb->options     = 'wp_2_options';
 
 		$wpdb->shouldReceive( 'prepare' )
 			->andReturnUsing(
@@ -1489,14 +1504,17 @@ final class JSONScrubberTest extends TestCase {
 	/**
 	 * Mock $wpdb for a config that scrubs wp_leads and truncates wp_logs, where only the given tables exist.
 	 *
-	 * @param string[] $existing Tables that exist.
+	 * @param string[] $existing    Tables that exist.
+	 * @param string   $prefix      Prefix of the current site.
+	 * @param string   $base_prefix Base prefix of the network.
 	 * @return \Mockery\MockInterface
 	 */
-	private function mock_missing_table_wpdb( array $existing ) {
+	private function mock_missing_table_wpdb( array $existing, string $prefix = 'wp_2_', string $base_prefix = 'wp_' ) {
 		global $wpdb;
 
-		$wpdb         = Mockery::mock( 'WPDB' );
-		$wpdb->prefix = 'wp_2_';
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = $prefix;
+		$wpdb->base_prefix = $base_prefix;
 		$this->mock_esc_like( $wpdb );
 
 		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
@@ -1610,6 +1628,72 @@ final class JSONScrubberTest extends TestCase {
 			],
 			array_map( 'array_values', $scrubber->get_plan() )
 		);
+	}
+
+	/**
+	 * Test that the base prefix of the network maps to the prefix of the current site.
+	 */
+	public function test_base_prefix_maps_to_site_prefix() {
+		$this->mock_missing_table_wpdb( [ 'xyz_2_leads', 'xyz_2_logs' ], 'xyz_2_', 'xyz_' );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+
+		$config                         = $this->missing_table_config();
+		$config->custom_tables[0]->name = 'xyz_leads';
+		$config->truncate_tables        = [ 'xyz_logs' ];
+
+		$scrubber = new JSONScrubber( $config, false, true );
+		$scrubber->scrub_custom_tables();
+		$scrubber->truncate_tables();
+
+		$this->assertSame(
+			[
+				[ 'xyz_2_leads', 'email', 'replace', 4 ],
+				[ 'xyz_2_logs', '*', 'truncate', 4 ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
+	 * Test that a literal wp_ prefix still maps to the site prefix when the base prefix is different.
+	 */
+	public function test_literal_wp_prefix_maps_to_site_prefix() {
+		$this->mock_missing_table_wpdb( [ 'xyz_2_leads', 'xyz_2_logs' ], 'xyz_2_', 'xyz_' );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+
+		$scrubber = new JSONScrubber( $this->missing_table_config(), false, true );
+		$scrubber->scrub_custom_tables();
+		$scrubber->truncate_tables();
+
+		$this->assertSame(
+			[
+				[ 'xyz_2_leads', 'email', 'replace', 4 ],
+				[ 'xyz_2_logs', '*', 'truncate', 4 ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
+	 * Test that a table with no known prefix is left unchanged.
+	 */
+	public function test_unprefixed_table_name_unchanged() {
+		$this->mock_missing_table_wpdb( [], 'xyz_2_', 'xyz_' );
+
+		$this->assertSame( 'leads', ( new JSONScrubber( new stdClass() ) )->get_table_name( 'leads' ) );
+	}
+
+	/**
+	 * Test that the longest matching prefix wins when the base prefix is a part of wp_.
+	 */
+	public function test_short_base_prefix_does_not_hide_wp_prefix() {
+		$scrubber = new JSONScrubber( new stdClass() );
+
+		$this->mock_missing_table_wpdb( [], 'wp2_', 'wp' );
+		$this->assertSame( 'wp2_custom', $scrubber->get_table_name( 'wp_custom' ) );
+
+		$this->mock_missing_table_wpdb( [], 'w2_', 'w' );
+		$this->assertSame( 'w2_custom', $scrubber->get_table_name( 'wp_custom' ) );
 	}
 
 	/**
