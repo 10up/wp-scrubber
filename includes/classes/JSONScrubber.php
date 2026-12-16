@@ -526,6 +526,10 @@ class JSONScrubber {
 		foreach ( $this->config->custom_tables as $table ) {
 			$name = $this->get_table_name( $table->name );
 
+			if ( $this->is_missing_on_site( $name ) ) {
+				continue;
+			}
+
 			if ( $this->dry_run ) {
 				foreach ( $table->columns as $column ) {
 					$this->add_plan_row( $name, $column->name, $column, $this->count_rows( $name, '', $column, $column->name ) );
@@ -570,6 +574,10 @@ class JSONScrubber {
 
 		foreach ( $this->config->truncate_tables as $table ) {
 			$table = $this->get_table_name( $table );
+
+			if ( $this->is_missing_on_site( $table ) ) {
+				continue;
+			}
 
 			if ( $this->dry_run ) {
 				$this->plan[] = Helpers\get_plan_row( $table, '*', 'truncate', Helpers\count_rows( $table ) );
@@ -657,6 +665,19 @@ class JSONScrubber {
 	 */
 	protected function add_plan_row( string $table, string $name, object $rule, int|false $rows ): void {
 		$this->plan[] = Helpers\get_plan_row( $table, $name, $rule->action, $this->verify && 'faker' === $rule->action ? null : $rows );
+	}
+
+	/**
+	 * Whether a table does not exist on the current site of a multisite network.
+	 *
+	 * @param string $table Table name with the site prefix.
+	 * @return bool
+	 */
+	protected function is_missing_on_site( string $table ): bool {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		return is_multisite() && ! $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
 	}
 
 	/**

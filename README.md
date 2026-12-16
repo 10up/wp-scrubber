@@ -291,6 +291,8 @@ Define custom tables and columns to scrub.
 - `columns`: Columns within the custom table to scrub.
 	- `name`, `action`, `faker_type`, `value`: As described above.
 
+On multisite, a table that does not exist on a site is skipped for that site.
+
 #### Truncate Tables
 List tables to be entirely truncated.
 
@@ -304,6 +306,8 @@ List tables to be entirely truncated.
 ```
 
 - `truncate_tables`: List of table names to truncate.
+
+On multisite, a table that does not exist on a site is skipped for that site.
 
 ### Scrubbing Actions
 - `action`: Defines the scrubbing action (`faker`, `replace`, `remove`).
