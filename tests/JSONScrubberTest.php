@@ -1487,6 +1487,132 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Mock $wpdb for a config that scrubs wp_leads and truncates wp_logs, where only the given tables exist.
+	 *
+	 * @param string[] $existing Tables that exist.
+	 * @return \Mockery\MockInterface
+	 */
+	private function mock_missing_table_wpdb( array $existing ) {
+		global $wpdb;
+
+		$wpdb         = Mockery::mock( 'WPDB' );
+		$wpdb->prefix = 'wp_2_';
+		$this->mock_esc_like( $wpdb );
+
+		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
+			function ( $query, $table ) {
+				return $table;
+			}
+		);
+		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
+			function ( $query ) use ( $existing ) {
+				$query = stripcslashes( $query );
+
+				return in_array( $query, $existing, true ) ? $query : ( str_starts_with( $query, 'SELECT COUNT' ) ? '4' : null );
+			}
+		);
+		$wpdb->last_error = '';
+
+		return $wpdb;
+	}
+
+	/**
+	 * Config with one custom table and one truncate table.
+	 *
+	 * @return object
+	 */
+	private function missing_table_config() {
+		return json_decode(
+			json_encode(
+				[
+					'custom_tables'   => [
+						[
+							'name'        => 'wp_leads',
+							'primary_key' => 'id',
+							'columns'     => [
+								[
+									'name'   => 'email',
+									'action' => 'replace',
+									'value'  => 'x',
+								],
+							],
+						],
+					],
+					'truncate_tables' => [ 'wp_logs' ],
+				]
+			)
+		);
+	}
+
+	/**
+	 * Test that on multisite a table the site does not have is skipped without a write or a plan row.
+	 */
+	public function test_missing_tables_skipped_on_multisite() {
+		$wpdb = $this->mock_missing_table_wpdb( [] );
+		$wpdb->shouldNotReceive( 'get_col' );
+		$wpdb->shouldNotReceive( 'update' );
+		$wpdb->shouldNotReceive( 'query' );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		$progress = Mockery::mock( 'WP_CLI\Utils\ProgressBar' );
+		$progress->shouldNotReceive( 'tick' );
+		$progress->shouldReceive( 'finish' );
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->andReturns( $progress );
+
+		foreach ( [ [ false, false ], [ true, false ], [ true, true ] ] as [ $dry_run, $verify ] ) {
+			$scrubber = new JSONScrubber( $this->missing_table_config(), false, $dry_run, $verify );
+			$scrubber->scrub_custom_tables();
+			$scrubber->truncate_tables();
+
+			$this->assertSame( [], $scrubber->get_plan() );
+		}
+	}
+
+	/**
+	 * Test that on multisite a table the site has is still planned.
+	 */
+	public function test_existing_tables_planned_on_multisite() {
+		$this->mock_missing_table_wpdb( [ 'wp_2_leads', 'wp_2_logs' ] );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+
+		$scrubber = new JSONScrubber( $this->missing_table_config(), false, true );
+		$scrubber->scrub_custom_tables();
+		$scrubber->truncate_tables();
+
+		$this->assertSame(
+			[
+				[ 'wp_2_leads', 'email', 'replace', 4 ],
+				[ 'wp_2_logs', '*', 'truncate', 4 ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
+	 * Test that on a single site a missing table is not skipped and shows as an error.
+	 */
+	public function test_missing_tables_error_on_single_site() {
+		$wpdb = $this->mock_missing_table_wpdb( [] );
+		$wpdb->shouldReceive( 'get_var' )->with( 'SELECT COUNT(*) FROM wp_2_leads' )->andReturn( null );
+		$wpdb->shouldReceive( 'get_var' )->with( 'SELECT COUNT(*) FROM wp_2_logs' )->andReturn( null );
+		$wpdb->last_error = 'Table does not exist';
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$scrubber = new JSONScrubber( $this->missing_table_config(), false, true );
+		$scrubber->scrub_custom_tables();
+		$scrubber->truncate_tables();
+
+		$this->assertSame(
+			[
+				[ 'wp_2_leads', 'email', 'replace', 'error' ],
+				[ 'wp_2_logs', '*', 'truncate', 'error' ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
 	 * Helper method for progress assertions to reduce code.
 	 * This method will assert the progress bar is created and ticked.
 	 *
