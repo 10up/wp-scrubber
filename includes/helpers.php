@@ -362,6 +362,21 @@ function scrub_user( array $user, array $dummy_user, array $allowed_domains = []
 }
 
 /**
+ * Trim, lowercase and drop empty values from an allowed domains or emails list.
+ *
+ * @param string[] $values Allowed domains or emails.
+ * @return string[]
+ */
+function normalize_allowed_list( array $values ): array {
+	$values = array_map(
+		static fn( $value ): string => ltrim( strtolower( trim( (string) $value ) ), '@' ),
+		$values
+	);
+
+	return array_values( array_filter( $values, static fn( string $value ): bool => '' !== $value ) );
+}
+
+/**
  * Add conditions to check whether a user should be scrubbed or not.
  *
  * @param array{user_login: string, user_email: string} $user            User array from wpdb query.
@@ -371,32 +386,24 @@ function scrub_user( array $user, array $dummy_user, array $allowed_domains = []
  */
 function should_scrub_user( array $user, array $allowed_domains = [], array $allowed_emails = [] ): bool {
 
-	$scrub = true;
-
 	/**
 	 * Filters the email domains whose users are not scrubbed.
 	 *
 	 * @param string[] $allowed_domains Allowed email domains.
 	 */
-	$allowed_email_domains = apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains );
-
-	foreach ( $allowed_email_domains as $domain ) {
-		if ( str_contains( $user['user_email'], '@' . $domain ) ) {
-			$scrub = false;
-		}
-	}
+	$allowed_email_domains = normalize_allowed_list( apply_filters( 'wp_scrubber_allowed_email_domains', $allowed_domains ) );
 
 	/**
 	 * Filters the email addresses whose users are not scrubbed.
 	 *
 	 * @param string[] $allowed_emails Allowed email addresses.
 	 */
-	$allowed_emails = apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails );
-	foreach ( $allowed_emails as $email ) {
-		if ( $user['user_email'] === $email ) {
-			$scrub = false;
-		}
-	}
+	$allowed_emails = normalize_allowed_list( apply_filters( 'wp_scrubber_allowed_emails', $allowed_emails ) );
+
+	$email  = strtolower( trim( $user['user_email'] ) );
+	$at     = strrpos( $email, '@' );
+	$domain = false === $at ? '' : substr( $email, $at + 1 );
+	$scrub  = ! in_array( $email, $allowed_emails, true ) && ( '' === $domain || ! in_array( $domain, $allowed_email_domains, true ) );
 
 	/**
 	 * Filters whether a user is scrubbed.
