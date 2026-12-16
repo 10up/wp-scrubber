@@ -110,6 +110,126 @@ final class JSONValidationTest extends TestCase {
 	}
 
 	/**
+	 * Test case for a faker type that validates.
+	 */
+	public function test_validate_field_config_valid_faker_type() {
+		$validator = new JSONValidation( new stdClass() );
+		$method    = $this->getInaccessibleMethod( $validator, 'validate_field_config' );
+
+		$_config = [
+			'name'       => 'user_email',
+			'action'     => 'faker',
+			'faker_type' => 'email',
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$method->invokeArgs( $validator, [ $config, 'test-parent' ] );
+
+		$this->assertEmpty( $validator->get_errors() );
+	}
+
+	/**
+	 * Test case for faker types that are rejected.
+	 *
+	 * @dataProvider invalid_faker_types
+	 *
+	 * @param string $type Faker type.
+	 */
+	public function test_validate_field_config_invalid_faker_type( $type ) {
+		$validator = new JSONValidation( new stdClass() );
+		$method    = $this->getInaccessibleMethod( $validator, 'validate_field_config' );
+
+		$_config = [
+			'name'       => 'display_name',
+			'action'     => 'faker',
+			'faker_type' => $type,
+		];
+		$config  = json_decode( json_encode( $_config ) );
+
+		$method->invokeArgs( $validator, [ $config, 'test-parent' ] );
+		$errors = $validator->get_errors();
+
+		$this->assertCount( 1, $errors );
+		$this->assertEquals( 'Invalid test-parent configuration - Unsupported faker type.', $errors[0] );
+	}
+
+	/**
+	 * Test case for side-effect faker types never reaching the formatter.
+	 *
+	 * @dataProvider side_effect_faker_types
+	 *
+	 * @param string $type Faker type.
+	 */
+	public function test_side_effect_faker_types_do_not_call_formatter( $type ) {
+		$faker = $this->createMock( \Faker\Generator::class );
+		$faker->expects( $this->never() )->method( '__call' );
+
+		$validator = new class( new stdClass(), $faker ) extends JSONValidation {
+			/**
+			 * Mock generator.
+			 *
+			 * @var \Faker\Generator
+			 */
+			private $mock;
+
+			/**
+			 * Constructor.
+			 *
+			 * @param stdClass         $config Config.
+			 * @param \Faker\Generator $faker  Generator.
+			 */
+			public function __construct( $config, $faker ) {
+				parent::__construct( $config );
+				$this->mock = $faker;
+			}
+
+			/**
+			 * Get the mock generator.
+			 *
+			 * @return \Faker\Generator
+			 */
+			protected function get_faker(): \Faker\Generator {
+				return $this->mock;
+			}
+		};
+		$method    = $this->getInaccessibleMethod( $validator, 'is_valid_faker_type' );
+
+		$this->assertFalse( $method->invokeArgs( $validator, [ $type ] ) );
+	}
+
+	/**
+	 * Data provider for side-effect faker types.
+	 *
+	 * @return array<string, array<int, string>>
+	 */
+	public function side_effect_faker_types() {
+		return [
+			'image'      => [ 'image' ],
+			'file'       => [ 'file' ],
+			'mixed case' => [ 'ImAgE' ],
+			'upper case' => [ 'FILE' ],
+		];
+	}
+
+	/**
+	 * Data provider for invalid faker types.
+	 *
+	 * @return array<string, array<int, string>>
+	 */
+	public function invalid_faker_types() {
+		return [
+			'unknown'         => [ 'emial' ],
+			'needs arguments' => [ 'parse' ],
+			'returns array'   => [ 'paragraphs' ],
+			'returns object'  => [ 'dateTime' ],
+			'downloads image' => [ 'image' ],
+			'copies file'     => [ 'file' ],
+			'mixed case'      => [ 'Image' ],
+			'upper case'      => [ 'FILE' ],
+		];
+	}
+
+	/**
 	 * Test case for validating field configuration with missing faker_type.
 	 */
 	public function test_validate_field_config_missing_faker_type() {
