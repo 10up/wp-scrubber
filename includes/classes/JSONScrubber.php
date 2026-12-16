@@ -374,11 +374,15 @@ class JSONScrubber {
 					$wpdb->delete( $wpdb->options, [ 'option_name' => $option_name ] );
 
 				} else {
-					$wpdb->update(
+					$updated = $wpdb->update(
 						$wpdb->options,
 						[ 'option_value' => $this->get_field_data_by_action( $option ) ],
 						[ 'option_name' => $option_name ]
 					);
+
+					if ( false === $updated ) {
+						$this->fail_on_db_error( $wpdb->options );
+					}
 				}
 			}
 
@@ -538,9 +542,14 @@ class JSONScrubber {
 				continue;
 			}
 
-			$pk       = $table->primary_key;
-			$query    = "SELECT {$pk} FROM {$name}";
-			$ids      = $wpdb->get_col( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$pk    = $table->primary_key;
+			$query = "SELECT {$pk} FROM {$name}";
+			$ids   = $wpdb->get_col( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+			if ( ! empty( $wpdb->last_error ) ) {
+				$this->fail_on_db_error( $name );
+			}
+
 			$progress = \WP_CLI\Utils\make_progress_bar( "Scrubbing {$name} table", count( $ids ) );
 
 			foreach ( $ids as $id ) {
@@ -550,7 +559,9 @@ class JSONScrubber {
 					$new_data[ $field->name ] = $this->get_field_data_by_action( $field );
 				}
 
-				$wpdb->update( $name, $new_data, [ $pk => $id ] );
+				if ( false === $wpdb->update( $name, $new_data, [ $pk => $id ] ) ) {
+					$this->fail_on_db_error( $name );
+				}
 
 				$progress->tick();
 			}
@@ -584,7 +595,10 @@ class JSONScrubber {
 				continue;
 			}
 
-			$wpdb->query( "TRUNCATE TABLE {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL
+			if ( false === $wpdb->query( "TRUNCATE TABLE {$table}" ) ) { // phpcs:ignore WordPress.DB.PreparedSQL
+				$this->fail_on_db_error( $table );
+			}
+
 			$progress->tick();
 		}
 
@@ -627,7 +641,7 @@ class JSONScrubber {
 	}
 
 	/**
-	 * Count the rows a rule touches. On verify, count only the rows whose column does not hold the scrubbed value yet.
+	 * Count the rows a rule touches. On verify, count only the rows whose column does not hold the scrubbed value yet. The count query always names the column so a missing column fails.
 	 *
 	 * @param string $table  Table name.
 	 * @param string $where  SQL condition, or an empty string for every row.
@@ -645,12 +659,28 @@ class JSONScrubber {
 			return 0;
 		}
 
-		if ( $this->verify && '' !== $column ) {
-			$check = (string) $wpdb->prepare( '%i <> %s', $column, 'replace' === $rule->action ? $rule->value ?? null : '' );
+		if ( '' !== $column ) {
+			$check = $this->verify
+				? (string) $wpdb->prepare( '%i <> %s', $column, 'replace' === $rule->action ? $rule->value ?? null : '' )
+				: (string) $wpdb->prepare( '( %i IS NULL OR %i IS NOT NULL )', $column, $column );
 			$where = '' === $where ? $check : "( {$where} ) AND {$check}";
 		}
 
 		return Helpers\count_rows( $table, $where );
+	}
+
+	/**
+	 * Stop the run with the last database error, unless database errors are ignored.
+	 *
+	 * @param string $table Table the failed query used.
+	 */
+	protected function fail_on_db_error( string $table ): void {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		if ( $this->show_errors ) {
+			WP_CLI::error( "Database error on {$table}: {$wpdb->last_error}" );
+		}
 	}
 
 	/**
@@ -727,7 +757,7 @@ class JSONScrubber {
 				}
 
 				if ( 'term' === $object_type && 'description' === $field->name ) {
-					$wpdb->update(
+					$updated = $wpdb->update(
 						$wpdb->term_taxonomy,
 						[ 'description' => $new_value ],
 						[
@@ -736,12 +766,17 @@ class JSONScrubber {
 						]
 					);
 
+					if ( false === $updated ) {
+						$this->fail_on_db_error( $wpdb->term_taxonomy );
+					}
 				} else {
 					$new_data[ $field->name ] = $new_value;
 				}
 			}
 
-			$wpdb->update( $table, $new_data, [ $pk => $object_id ] );
+			if ( ! empty( $new_data ) && false === $wpdb->update( $table, $new_data, [ $pk => $object_id ] ) ) {
+				$this->fail_on_db_error( $table );
+			}
 		}
 
 		if ( 'revision' !== $object_type && ! empty( $object_config->meta_fields ) ) {

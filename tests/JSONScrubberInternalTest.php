@@ -292,6 +292,83 @@ final class JSONScrubberInternalTest extends TestCase {
 	}
 
 	/**
+	 * Test that a failed post field update stops the run unless database errors are ignored.
+	 *
+	 * @dataProvider show_errors_provider
+	 *
+	 * @param bool $show_errors Whether database errors stop the run.
+	 * @param bool $stops       Whether the run is expected to stop.
+	 */
+	public function test_scrub_object_by_type_update_error( $show_errors, $stops ) {
+		global $wpdb;
+
+		$scrubber = new JSONScrubber( new stdClass(), $show_errors );
+		$method   = $this->getInaccessibleMethod( $scrubber, 'scrub_object_by_type' );
+		$config   = json_decode( '{"fields":[{"name":"post_titel","action":"replace","value":"x"}]}' );
+
+		$wpdb             = Mockery::mock( 'WPDB' );
+		$wpdb->posts      = 'wp_posts';
+		$wpdb->last_error = 'Unknown column post_titel';
+
+		WP_Mock::userFunction( 'is_wp_error' )->andReturn( false );
+
+		$wpdb->shouldReceive( 'update' )->once()->andReturn( false );
+
+		$result  = null;
+		$stopped = $this->stops_with_error(
+			function () use ( $method, $scrubber, $config, &$result ) {
+				$result = $method->invokeArgs( $scrubber, [ 123, $config, 'post' ] );
+			},
+			$stops ? '/Database error on wp_posts: Unknown column post_titel/' : ''
+		);
+
+		$this->assertSame( $stops, $stopped );
+		$this->assertSame( $stops ? null : true, $result );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Data provider for the `show_errors` setting.
+	 *
+	 * @return array
+	 */
+	public function show_errors_provider() {
+		return [
+			'errors shown'   => [ true, true ],
+			'errors ignored' => [ false, false ],
+		];
+	}
+
+	/**
+	 * Run a callback and return whether WP-CLI stopped it with an error that matches the pattern.
+	 *
+	 * @param callable $callback Callback to run.
+	 * @param string   $pattern  Pattern the error message must match, or an empty string when no error is expected.
+	 * @return bool
+	 */
+	private function stops_with_error( $callback, $pattern ) {
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'error' )->with( Mockery::pattern( $pattern ) )->times( '' === $pattern ? 0 : 1 );
+
+		$capture_exit = new ReflectionProperty( WP_CLI::class, 'capture_exit' );
+		$capture_exit->setAccessible( true );
+		$capture_exit->setValue( null, true );
+
+		WP_CLI::set_logger( $logger );
+
+		try {
+			$callback();
+			$stopped = false;
+		} catch ( WP_CLI\ExitException $e ) {
+			$stopped = true;
+		} finally {
+			$capture_exit->setValue( null, false );
+		}
+
+		return $stopped;
+	}
+
+	/**
 	 * Test case for the `scrub_object_by_type` method.
 	 * Tests the `post` type.
 	 */
