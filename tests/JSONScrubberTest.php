@@ -978,7 +978,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'get_col' )
 			->once()
-			->with( 'SELECT id FROM custom_table_name' )
+			->with( 'SELECT `id` FROM custom_table_name' )
 			->andReturns( [ 123, 124 ] );
 
 		$wpdb->shouldReceive( 'update' )
@@ -1001,7 +1001,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'get_col' )
 			->once()
-			->with( 'SELECT id FROM wp_1_custom_table_name' )
+			->with( 'SELECT `id` FROM wp_1_custom_table_name' )
 			->andReturns( [ 123, 124 ] );
 
 		$wpdb->shouldReceive( 'update' )

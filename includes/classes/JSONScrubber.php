@@ -545,7 +545,7 @@ class JSONScrubber {
 			}
 
 			$pk    = $table->primary_key;
-			$query = "SELECT {$pk} FROM {$name}";
+			$query = "SELECT `{$pk}` FROM {$name}";
 			$ids   = $wpdb->get_col( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
 			if ( ! empty( $wpdb->last_error ) ) {
