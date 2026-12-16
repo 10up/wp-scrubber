@@ -499,6 +499,18 @@ class CommandTest extends TestCase {
 	}
 
 	/**
+	 * Test that table names are matched case-insensitively.
+	 */
+	public function test_get_missing_tables_matches_case_insensitively() {
+		$this->mock_network_tables( [ 1 => [ 'wp_leads' ] ] );
+
+		$command = new Command();
+		$method  = $this->getInaccessibleMethod( $command, 'get_missing_tables' );
+
+		$this->assertSame( [], $method->invoke( $command, (object) [ 'truncate_tables' => [ 'wp_Leads' ] ], [ '1' ] ) );
+	}
+
+	/**
 	 * Mock $wpdb for verify: no users or user meta, and the given count for every COUNT query.
 	 *
 	 * @param string $comments Rows left in the comments table.

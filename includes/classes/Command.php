@@ -532,7 +532,7 @@ class Command extends WP_CLI_Command {
 
 		/** @var list<string> $tables */
 		$tables   = $wpdb->get_col( 'SHOW TABLES' );
-		$existing = array_flip( $tables );
+		$existing = array_flip( array_map( 'strtolower', $tables ) );
 		$prefixes = empty( $blog_ids ) ? [ $wpdb->prefix ] : array_map( fn( $blog_id ): string => $wpdb->get_blog_prefix( (int) $blog_id ), $blog_ids );
 		$scrubber = new JSONScrubber( $config, false );
 
@@ -541,7 +541,7 @@ class Command extends WP_CLI_Command {
 				$names,
 				function ( string $name ) use ( $existing, $prefixes, $scrubber ): bool {
 					foreach ( $prefixes as $prefix ) {
-						if ( isset( $existing[ $scrubber->get_table_name( $name, $prefix ) ] ) ) {
+						if ( isset( $existing[ strtolower( $scrubber->get_table_name( $name, $prefix ) ) ] ) ) {
 							return false;
 						}
 					}
