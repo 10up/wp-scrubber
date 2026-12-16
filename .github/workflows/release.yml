@@ -40,6 +40,8 @@ jobs:
             --exclude='/phpstan.neon.dist' \
             --exclude='/phpunit.xml' \
             --exclude='/composer.lock' \
+            --exclude='/bootstrap.php' \
+            --exclude='/RELEASE.md' \
             ./ build/wp-scrubber/
           cd build
           zip -rq ../wp-scrubber.zip wp-scrubber
