@@ -122,9 +122,9 @@ class Command extends WP_CLI_Command {
 			WP_CLI::error( "This database is larger than {$size_limit}MB. Ignore this warning with `--ignore-size-limit`" );
 		}
 
-		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
-
 		$config = $use_config ? $this->load_config( $assoc_args ) : null;
+
+		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
 
 		if ( in_array( 'users', $modes, true ) ) {
 			$this->warn_about_scrubbed_admins( $allowed_domains, $allowed_emails );
