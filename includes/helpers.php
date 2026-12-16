@@ -589,7 +589,7 @@ function get_admin_emails_plan( string $table, string $column, string $value, bo
  * Get what scrub_sensitive_data() would change, without changing anything.
  *
  * @param bool     $verify Count only the rows that still hold unscrubbed data.
- * @param string[] $skip   Option names to leave out.
+ * @param string[] $skip   Option names to leave out of the site options. The network meta is always checked.
  * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
 function get_sensitive_data_plan( bool $verify = false, array $skip = [] ): array {
@@ -601,8 +601,8 @@ function get_sensitive_data_plan( bool $verify = false, array $skip = [] ): arra
 	}
 
 	$plan = array_merge(
-		get_admin_emails_plan( (string) $wpdb->sitemeta, 'meta_key', 'meta_value', $verify, $skip ),
-		get_plan_rows( (string) $wpdb->sitemeta, 'meta_key', array_diff( NETWORK_META_DELETE, $skip ), 'delete' )
+		get_admin_emails_plan( (string) $wpdb->sitemeta, 'meta_key', 'meta_value', $verify ),
+		get_plan_rows( (string) $wpdb->sitemeta, 'meta_key', NETWORK_META_DELETE, 'delete' )
 	);
 
 	foreach ( NETWORK_TABLES_TRUNCATE as $table ) {

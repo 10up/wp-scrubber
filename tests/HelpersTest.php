@@ -422,6 +422,28 @@ class HelpersTest extends TestCase {
 	}
 
 	/**
+	 * Test that verify keeps the network admin_email row when a config options rule names admin_email.
+	 */
+	public function test_get_default_plan_verify_skip_options_keeps_network_meta() {
+		global $wpdb;
+
+		$this->mock_plan_wpdb( [] );
+
+		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+		$wpdb->shouldReceive( 'get_col' )->once()->with( 'SELECT blog_id FROM wp_blogs' )->andReturn( [ '1' ] );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'switch_to_blog' )->once();
+		WP_Mock::userFunction( 'restore_current_blog' )->once();
+
+		$plan = array_map( 'array_values', get_default_plan( [ 'users' ], [], [], true, null, [ 'admin_email' ] ) );
+
+		$this->assertContains( [ 'wp_sitemeta', 'admin_email', 'replace', 0 ], $plan );
+		$this->assertNotContains( [ 'wp_options', 'admin_email', 'replace', 0 ], $plan );
+		$this->assertContains( [ 'wp_options', 'new_admin_email', 'delete', 0 ], $plan );
+	}
+
+	/**
 	 * Get the users columns a config overrides and the users row verify reports.
 	 *
 	 * @return array
