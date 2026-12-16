@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-dev --optimize-autoloader --prefer-dist --no-progress
+
+      - name: Build zip
+        run: |
+          mkdir -p build/wp-scrubber
+          rsync -a \
+            --exclude='/build' \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='.editorconfig' \
+            --exclude='.gitignore' \
+            --exclude='/tests' \
+            --exclude='/stubs' \
+            --exclude='/phpcs.xml' \
+            --exclude='/phpstan.neon.dist' \
+            --exclude='/phpunit.xml' \
+            --exclude='/composer.lock' \
+            ./ build/wp-scrubber/
+          cd build
+          zip -rq ../wp-scrubber.zip wp-scrubber
+
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" wp-scrubber.zip --clobber
