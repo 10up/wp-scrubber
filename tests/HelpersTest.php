@@ -404,6 +404,24 @@ class HelpersTest extends TestCase {
 	}
 
 	/**
+	 * Test that verify leaves out the default option checks that config options rules also write.
+	 */
+	public function test_get_default_plan_verify_skips_config_options() {
+		global $wpdb;
+
+		$this->mock_plan_wpdb( [] );
+
+		$wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$plan = get_default_plan( [ 'users' ], [], [], true, null, [ 'admin_email', 'adminhash' ] );
+		$rows = array_map( 'array_values', array_slice( $plan, -1 ) );
+
+		$this->assertSame( [ [ 'wp_options', 'new_admin_email', 'delete', 0 ] ], $rows );
+	}
+
+	/**
 	 * Get the users columns a config overrides and the users row verify reports.
 	 *
 	 * @return array
