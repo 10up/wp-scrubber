@@ -535,8 +535,10 @@ class JSONScrubber {
 			}
 
 			if ( $this->dry_run ) {
+				$pk_check = (string) $wpdb->prepare( '( %i IS NULL OR %i IS NOT NULL )', $table->primary_key, $table->primary_key );
+
 				foreach ( $table->columns as $column ) {
-					$this->add_plan_row( $name, $column->name, $column, $this->count_rows( $name, '', $column, $column->name ) );
+					$this->add_plan_row( $name, $column->name, $column, $this->count_rows( $name, $pk_check, $column, $column->name ) );
 				}
 
 				continue;

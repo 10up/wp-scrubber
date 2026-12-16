@@ -1174,7 +1174,7 @@ final class JSONScrubberTest extends TestCase {
 			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'a_token'" => '1',
 			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'b_token'" => '1',
 			"SELECT option_value FROM wp_options WHERE option_name = 'widget_settings'" => 'a:2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}',
-			'SELECT COUNT(*) FROM wp_orders WHERE ( email IS NULL OR email IS NOT NULL )' => '12',
+			'SELECT COUNT(*) FROM wp_orders WHERE ( ( id IS NULL OR id IS NOT NULL ) ) AND ( email IS NULL OR email IS NOT NULL )' => '12',
 			'SELECT COUNT(*) FROM wp_logs' => '40',
 		];
 
@@ -1370,7 +1370,7 @@ final class JSONScrubberTest extends TestCase {
 			"SELECT COUNT(*) FROM wp_postmeta WHERE ( meta_key = 'isbn' AND post_id IN ({$book}) ) AND meta_value <> '000'" => '3',
 			"SELECT COUNT(*) FROM wp_options WHERE ( option_name = 'api_key' ) AND option_value <> 'scrubbed'" => '0',
 			"SELECT option_value FROM wp_options WHERE option_name = 'widget_settings'" => 'a:2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}',
-			"SELECT COUNT(*) FROM wp_orders WHERE email <> ''" => '0',
+			"SELECT COUNT(*) FROM wp_orders WHERE ( ( id IS NULL OR id IS NOT NULL ) ) AND email <> ''" => '0',
 			'SELECT COUNT(*) FROM wp_logs' => '5',
 		];
 
@@ -1776,6 +1776,58 @@ final class JSONScrubberTest extends TestCase {
 			],
 			array_map( 'array_values', $scrubber->get_plan() )
 		);
+	}
+
+	/**
+	 * Test that a dry run and verify report a missing primary key as an error.
+	 *
+	 * @dataProvider plan_modes_provider
+	 *
+	 * @param bool $verify Whether the plan is a verify run.
+	 */
+	public function test_plan_missing_primary_key_reports_error( $verify ) {
+		global $wpdb;
+
+		$config = json_decode( '{"custom_tables":[{"name":"wp_acme","primary_key":"idd","columns":[{"name":"email","action":"remove"}]}]}' );
+
+		$wpdb         = Mockery::mock( 'WPDB' );
+		$wpdb->prefix = 'wp_';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->andReturnUsing(
+				function ( $query, ...$args ) {
+					return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_var' )
+			->andReturnUsing(
+				function ( $query ) use ( $wpdb ) {
+					$wpdb->last_error = str_contains( $query, 'idd' ) ? "Unknown column 'idd'" : '';
+
+					return $wpdb->last_error ? null : '6';
+				}
+			);
+
+		$scrubber = new JSONScrubber( $config, true, ! $verify, $verify );
+		$scrubber->scrub_custom_tables();
+
+		$this->assertSame(
+			[ [ 'wp_acme', 'email', 'remove', 'error' ] ],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
+	 * Data provider for dry run and verify.
+	 *
+	 * @return array
+	 */
+	public function plan_modes_provider() {
+		return [
+			'dry run' => [ false ],
+			'verify'  => [ true ],
+		];
 	}
 
 	/**
