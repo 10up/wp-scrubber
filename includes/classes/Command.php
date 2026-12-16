@@ -101,8 +101,6 @@ class Command extends WP_CLI_Command {
 			return;
 		}
 
-		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
-
 		/**
 		 * Filters whether the scrub commands can run on production.
 		 *
@@ -125,6 +123,8 @@ class Command extends WP_CLI_Command {
 		}
 
 		$config = $use_config ? $this->load_config( $assoc_args ) : null;
+
+		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
 
 		if ( in_array( 'users', $modes, true ) ) {
 			$this->warn_about_scrubbed_admins( $allowed_domains, $allowed_emails );
