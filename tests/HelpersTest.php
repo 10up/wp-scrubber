@@ -13,6 +13,7 @@ use function TenUpWPScrubber\Helpers\get_dummy_users;
 use function TenUpWPScrubber\Helpers\scrub_comments;
 use function TenUpWPScrubber\Helpers\scrub_sensitive_data;
 use function TenUpWPScrubber\Helpers\scrub_users;
+use function TenUpWPScrubber\Helpers\should_scrub_user;
 
 /**
  * Class HelpersTest
@@ -710,5 +711,43 @@ class HelpersTest extends TestCase {
 		$wpdb->shouldNotReceive( 'get_col' );
 
 		$this->assertSame( [], get_all_revision_ids_from_post_ids( [] ) );
+	}
+
+	/**
+	 * Test that allowed domains and emails are matched exactly and case-insensitively.
+	 *
+	 * @dataProvider should_scrub_user_provider
+	 *
+	 * @param string   $email           User email.
+	 * @param string[] $allowed_domains Allowed domains.
+	 * @param string[] $allowed_emails  Allowed emails.
+	 * @param bool     $expected        Whether the user is scrubbed.
+	 */
+	public function test_should_scrub_user( $email, $allowed_domains, $allowed_emails, $expected ) {
+		$user = [
+			'user_login' => 'user',
+			'user_email' => $email,
+		];
+
+		$this->assertSame( $expected, should_scrub_user( $user, $allowed_domains, $allowed_emails ) );
+	}
+
+	/**
+	 * Data provider for test_should_scrub_user.
+	 *
+	 * @return array<string, array{string, string[], string[], bool}>
+	 */
+	public function should_scrub_user_provider() {
+		return [
+			'trailing comma entries are ignored' => [ 'someone@example.com', [ '10up.com', '' ], [ '' ], true ],
+			'spaces are trimmed'                 => [ 'dev@10up.com', [ ' 10up.com ' ], [], false ],
+			'spaces are trimmed for emails'      => [ 'dev@example.com', [], [ ' dev@example.com ' ], false ],
+			'uppercase email is kept'            => [ 'UPPER@10UP.COM', [ '10up.com' ], [], false ],
+			'uppercase allowed email is kept'    => [ 'dev@example.com', [], [ 'DEV@Example.com' ], false ],
+			'lookalike domain is scrubbed'       => [ 'spoof@10up.com.attacker.net', [ '10up.com' ], [], true ],
+			'subdomain is scrubbed'              => [ 'x@mail.fueled.com', [ 'fueled.com' ], [], true ],
+			'at prefixed domain is kept'         => [ 'dev@fueled.com', [ '@fueled.com' ], [], false ],
+			'email must match exactly'           => [ 'xdev@example.com', [], [ 'dev@example.com' ], true ],
+		];
 	}
 }
