@@ -371,12 +371,36 @@ class JSONValidation {
 			return false;
 		}
 
+		if ( in_array( strtolower( $type ), [ 'file', 'image' ], true ) ) {
+			return false;
+		}
+
 		try {
-			$value = \Faker\Factory::create()->$type();
+			$value = $this->get_faker()->$type();
 		} catch ( \Throwable $e ) {
 			return false;
 		}
 
 		return is_string( $value ) || is_int( $value ) || is_float( $value );
+	}
+
+	/**
+	 * Shared Faker generator.
+	 *
+	 * @var \Faker\Generator|null
+	 */
+	protected static ?\Faker\Generator $faker = null;
+
+	/**
+	 * Get the shared Faker generator.
+	 *
+	 * @return \Faker\Generator
+	 */
+	protected function get_faker(): \Faker\Generator {
+		if ( ! self::$faker instanceof \Faker\Generator ) {
+			self::$faker = \Faker\Factory::create();
+		}
+
+		return self::$faker;
 	}
 }
