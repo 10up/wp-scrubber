@@ -76,12 +76,12 @@ class Command extends WP_CLI_Command {
 
 		// Add additional email domains which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-domains'] ) ) {
-			$allowed_domains = Helpers\normalize_allowed_list( array_merge( $allowed_domains, explode( ',', (string) $assoc_args['allowed-domains'] ) ) );
+			$allowed_domains = array_merge( $allowed_domains, explode( ',', (string) $assoc_args['allowed-domains'] ) );
 		}
 
 		// Add user emails which should not be scrubbed.
 		if ( ! empty( $assoc_args['allowed-emails'] ) ) {
-			$allowed_emails = Helpers\normalize_allowed_list( array_merge( $allowed_emails, explode( ',', (string) $assoc_args['allowed-emails'] ) ) );
+			$allowed_emails = array_merge( $allowed_emails, explode( ',', (string) $assoc_args['allowed-emails'] ) );
 		}
 
 		if ( $verify || ! empty( $assoc_args['dry-run'] ) ) {
