@@ -142,6 +142,7 @@ class CommandTest extends TestCase {
 		);
 		WP_Mock::userFunction( 'wp_get_environment_type' )->andReturn( 'local' );
 		WP_Mock::userFunction( 'wp_cache_flush' );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
 		global $wpdb;
 
 		$wpdb              = Mockery::mock( 'WPDB' );
@@ -395,10 +396,33 @@ class CommandTest extends TestCase {
 	}
 
 	/**
-	 * Test that a scrub stops before any write when a table is missing on every site.
+	 * Test that a scrub stops before the default scrub and the before_scrub hook when a table is missing on every site.
 	 */
-	public function test_from_config_stops_before_writing_when_table_missing_on_every_site() {
+	public function test_scrub_stops_before_writing_when_table_missing_on_every_site() {
 		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
+			function ( $args, $defaults ) {
+				return array_merge( $defaults, $args );
+			}
+		);
+		WP_Mock::userFunction( 'trailingslashit' )->andReturnUsing(
+			function ( $value ) {
+				return rtrim( $value, '/' ) . '/';
+			}
+		);
+		WP_Mock::userFunction( 'wp_get_environment_type' )->andReturn( 'local' );
+		WP_Mock::userFunction( 'wp_cache_flush' )->never();
+		WP_Mock::expectActionNotAdded( 'wp_scrubber_before_scrub', 'anything' );
+
+		global $wpdb;
+
+		$wpdb = Mockery::mock( 'WPDB' );
+		$wpdb->shouldReceive( 'get_var' )->andReturn( '0' );
+		$wpdb->shouldReceive( 'get_col' )->andReturn( [] );
+		$wpdb->shouldNotReceive( 'query', 'update', 'delete' );
+		$wpdb->dbname      = 'test';
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
 
 		$this->redefine_cli(
 			'error',
@@ -408,18 +432,15 @@ class CommandTest extends TestCase {
 		);
 
 		$command = $this->getMockBuilder( Command::class )
-			->onlyMethods( [ 'scrub_config', 'get_missing_tables' ] )
+			->onlyMethods( [ 'load_config', 'from_config' ] )
 			->getMock();
-		$command->method( 'get_missing_tables' )->willReturn( [ 'wp_leads' ] );
-		$command->expects( $this->never() )->method( 'scrub_config' );
-
-		$method = new ReflectionMethod( $command, 'from_config' );
-		$method->setAccessible( true );
+		$command->method( 'load_config' )->willReturn( (object) [ 'truncate_tables' => [ 'wp_leads' ] ] );
+		$command->expects( $this->never() )->method( 'from_config' );
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'wp_leads' );
 
-		$method->invoke( $command, (object) [], [] );
+		$command->comments( [], [ 'config' => 'wp-scrubber.json' ] );
 	}
 
 	/**
@@ -431,33 +452,15 @@ class CommandTest extends TestCase {
 	private function mock_network_tables( array $tables ) {
 		global $wpdb;
 
-		$site              = 1;
 		$wpdb              = Mockery::mock( 'WPDB' );
 		$wpdb->prefix      = 'wp_';
 		$wpdb->base_prefix = 'wp_';
-		$wpdb->shouldReceive( 'esc_like' )->andReturnUsing(
-			function ( $text ) {
-				return $text;
+		$wpdb->shouldReceive( 'get_col' )->with( 'SHOW TABLES' )->once()->andReturn( array_merge( ...array_values( $tables ) ) );
+		$wpdb->shouldReceive( 'get_blog_prefix' )->andReturnUsing(
+			function ( $blog_id ) {
+				return 1 === $blog_id ? 'wp_' : "wp_{$blog_id}_";
 			}
 		);
-		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
-			function ( $query, $table ) {
-				return $table;
-			}
-		);
-		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
-			function ( $table ) use ( &$site, $tables ) {
-				return in_array( $table, $tables[ $site ], true ) ? $table : null;
-			}
-		);
-
-		WP_Mock::userFunction( 'switch_to_blog' )->andReturnUsing(
-			function ( $blog_id ) use ( &$site, $wpdb ) {
-				$site         = $blog_id;
-				$wpdb->prefix = 1 === $blog_id ? 'wp_' : "wp_{$blog_id}_";
-			}
-		);
-		WP_Mock::userFunction( 'restore_current_blog' );
 	}
 
 	/**

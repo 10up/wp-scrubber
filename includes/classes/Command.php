@@ -124,6 +124,14 @@ class Command extends WP_CLI_Command {
 
 		$config = $use_config ? $this->load_config( $assoc_args ) : null;
 
+		if ( null !== $config ) {
+			$missing = $this->get_missing_tables( $config, $this->get_blog_ids() );
+
+			if ( ! empty( $missing ) ) {
+				WP_CLI::error( 'Could not find these tables on any site: ' . implode( ', ', $missing ) . '. Nothing was scrubbed.' );
+			}
+		}
+
 		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
 
 		if ( in_array( 'users', $modes, true ) ) {
@@ -457,12 +465,8 @@ class Command extends WP_CLI_Command {
 		$dry_run     = $verify || ! empty( $assoc_args['dry-run'] );
 		$plan        = [];
 
-		$blog_ids = is_multisite() ? array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) : [];
-		$missing  = $this->get_missing_tables( $config, $blog_ids );
-
-		if ( ! $dry_run && ! empty( $missing ) ) {
-			WP_CLI::error( 'Could not find these tables on any site: ' . implode( ', ', $missing ) . '. Nothing was scrubbed.' );
-		}
+		$blog_ids = $this->get_blog_ids();
+		$missing  = $dry_run ? $this->get_missing_tables( $config, $blog_ids ) : [];
 
 		if ( is_multisite() ) {
 			foreach ( $blog_ids as $blog_id ) {
@@ -496,6 +500,18 @@ class Command extends WP_CLI_Command {
 	}
 
 	/**
+	 * Get the site IDs of the network, or an empty array on a single site.
+	 *
+	 * @return array<float|int|string>
+	 */
+	protected function get_blog_ids(): array {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		return is_multisite() ? array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) : [];
+	}
+
+	/**
 	 * Get the custom and truncate tables from the config that exist on no site.
 	 *
 	 * @param object $config   Config object.
@@ -505,25 +521,35 @@ class Command extends WP_CLI_Command {
 	 * @return list<string> Table names as written in the config.
 	 */
 	protected function get_missing_tables( object $config, array $blog_ids ): array {
-		if ( empty( $config->custom_tables ) && empty( $config->truncate_tables ) ) {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		$names = array_merge( array_column( $config->custom_tables ?? [], 'name' ), $config->truncate_tables ?? [] );
+
+		if ( empty( $names ) ) {
 			return [];
 		}
 
-		$sites = [];
+		/** @var list<string> $tables */
+		$tables   = $wpdb->get_col( 'SHOW TABLES' );
+		$existing = array_flip( $tables );
+		$prefixes = empty( $blog_ids ) ? [ $wpdb->prefix ] : array_map( fn( $blog_id ): string => $wpdb->get_blog_prefix( (int) $blog_id ), $blog_ids );
+		$scrubber = new JSONScrubber( $config, false );
 
-		foreach ( empty( $blog_ids ) ? [ null ] : $blog_ids as $blog_id ) {
-			if ( null !== $blog_id ) {
-				switch_to_blog( (int) $blog_id );
-			}
+		return array_values(
+			array_filter(
+				$names,
+				function ( string $name ) use ( $existing, $prefixes, $scrubber ): bool {
+					foreach ( $prefixes as $prefix ) {
+						if ( isset( $existing[ $scrubber->get_table_name( $name, $prefix ) ] ) ) {
+							return false;
+						}
+					}
 
-			$sites[] = ( new JSONScrubber( $config, false ) )->get_missing_tables();
-
-			if ( null !== $blog_id ) {
-				restore_current_blog();
-			}
-		}
-
-		return array_values( array_intersect( ...$sites ) );
+					return true;
+				}
+			)
+		);
 	}
 
 	/**

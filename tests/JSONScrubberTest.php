@@ -1628,7 +1628,6 @@ final class JSONScrubberTest extends TestCase {
 			],
 			array_map( 'array_values', $scrubber->get_plan() )
 		);
-		$this->assertSame( [ 'wp_leads', 'wp_logs' ], $scrubber->get_missing_tables() );
 	}
 
 	/**
@@ -1653,7 +1652,6 @@ final class JSONScrubberTest extends TestCase {
 			],
 			array_map( 'array_values', $scrubber->get_plan() )
 		);
-		$this->assertSame( [], $scrubber->get_missing_tables() );
 	}
 
 	/**
@@ -1680,22 +1678,22 @@ final class JSONScrubberTest extends TestCase {
 	 * Test that a table with no known prefix is left unchanged.
 	 */
 	public function test_unprefixed_table_name_unchanged() {
-		$this->mock_missing_table_wpdb( [ 'leads' ], 'xyz_2_', 'xyz_' );
+		$this->mock_missing_table_wpdb( [], 'xyz_2_', 'xyz_' );
 
-		$config                         = $this->missing_table_config();
-		$config->custom_tables[0]->name = 'leads';
-		unset( $config->truncate_tables );
-
-		$this->assertSame( [], ( new JSONScrubber( $config ) )->get_missing_tables() );
+		$this->assertSame( 'leads', ( new JSONScrubber( new stdClass() ) )->get_table_name( 'leads' ) );
 	}
 
 	/**
-	 * Test that the tables the current site lacks are listed as written in the config.
+	 * Test that the longest matching prefix wins when the base prefix is a part of wp_.
 	 */
-	public function test_get_missing_tables_lists_names_from_config() {
-		$this->mock_missing_table_wpdb( [ 'wp_2_leads' ] );
+	public function test_short_base_prefix_does_not_hide_wp_prefix() {
+		$scrubber = new JSONScrubber( new stdClass() );
 
-		$this->assertSame( [ 'wp_logs' ], ( new JSONScrubber( $this->missing_table_config() ) )->get_missing_tables() );
+		$this->mock_missing_table_wpdb( [], 'wp2_', 'wp' );
+		$this->assertSame( 'wp2_custom', $scrubber->get_table_name( 'wp_custom' ) );
+
+		$this->mock_missing_table_wpdb( [], 'w2_', 'w' );
+		$this->assertSame( 'w2_custom', $scrubber->get_table_name( 'wp_custom' ) );
 	}
 
 	/**

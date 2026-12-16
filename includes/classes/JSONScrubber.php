@@ -668,20 +668,6 @@ class JSONScrubber {
 	}
 
 	/**
-	 * Get the custom and truncate tables, as written in the config, that do not exist on the current site.
-	 *
-	 * @return list<string>
-	 */
-	public function get_missing_tables(): array {
-		$names = array_merge(
-			array_column( $this->config->custom_tables ?? [], 'name' ),
-			$this->config->truncate_tables ?? []
-		);
-
-		return array_values( array_filter( $names, fn( string $name ): bool => ! $this->table_exists( $this->get_table_name( $name ) ) ) );
-	}
-
-	/**
 	 * Whether a table does not exist on the current site of a multisite network.
 	 *
 	 * @param string $table Table name with the site prefix.
@@ -705,18 +691,23 @@ class JSONScrubber {
 	}
 
 	/**
-	 * Replace the base table prefix, or the default wp_ prefix, with the current site prefix.
+	 * Replace the base table prefix, or the default wp_ prefix, with a site prefix.
 	 *
-	 * @param string $name Table name.
+	 * @param string      $name   Table name.
+	 * @param string|null $prefix Site prefix. Defaults to the current site prefix.
 	 * @return string
 	 */
-	protected function get_table_name( string $name ): string {
+	public function get_table_name( string $name, ?string $prefix = null ): string {
 		/** @var \wpdb $wpdb */
 		global $wpdb;
 
-		foreach ( [ $wpdb->base_prefix, 'wp_' ] as $prefix ) {
-			if ( '' !== $prefix && str_starts_with( $name, $prefix ) ) {
-				return $wpdb->prefix . substr( $name, strlen( $prefix ) );
+		$prefixes = [ $wpdb->base_prefix, 'wp_' ];
+
+		usort( $prefixes, fn( string $a, string $b ): int => strlen( $b ) <=> strlen( $a ) );
+
+		foreach ( $prefixes as $base ) {
+			if ( '' !== $base && str_starts_with( $name, $base ) ) {
+				return ( $prefix ?? $wpdb->prefix ) . substr( $name, strlen( $base ) );
 			}
 		}
 
