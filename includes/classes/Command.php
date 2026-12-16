@@ -130,8 +130,6 @@ class Command extends WP_CLI_Command {
 			$this->warn_about_scrubbed_admins( $allowed_domains, $allowed_emails );
 		}
 
-		WP_CLI::confirm( $this->get_confirm_message( $modes, null !== $config ), $assoc_args );
-
 		// Run through the scrubbing process.
 		if ( in_array( 'users', $modes, true ) ) {
 			Helpers\scrub_users( $allowed_domains, $allowed_emails, 'WP_CLI::log' );
@@ -150,23 +148,6 @@ class Command extends WP_CLI_Command {
 		wp_cache_flush();
 
 		do_action( 'wp_scrubber_after_scrub', $args, $assoc_args );
-	}
-
-	/**
-	 * Build the confirmation message.
-	 *
-	 * @param string[] $modes      Areas to scrub.
-	 * @param bool     $use_config Whether config rules will run.
-	 * @return string
-	 */
-	protected function get_confirm_message( array $modes, bool $use_config ): string {
-		$targets = $modes;
-
-		if ( $use_config ) {
-			$targets[] = 'the rules in the config file';
-		}
-
-		return 'This command permanently changes data on this site. It will scrub ' . implode( ' and ', $targets ) . '. This cannot be undone. Continue?';
 	}
 
 	/**
@@ -243,9 +224,6 @@ class Command extends WP_CLI_Command {
 	 *   - json
 	 * ---
 	 *
-	 * [--yes]
-	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
-	 *
 	 * @param string[]                   $args       Positional arguments passed to the command.
 	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
@@ -289,9 +267,6 @@ class Command extends WP_CLI_Command {
 	 *   - json
 	 * ---
 	 *
-	 * [--yes]
-	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
-	 *
 	 * @param string[]                   $args       Positional arguments passed to the command.
 	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.
 	 * @return void
@@ -328,9 +303,6 @@ class Command extends WP_CLI_Command {
 	 *   - table
 	 *   - json
 	 * ---
-	 *
-	 * [--yes]
-	 * : Answer yes to the confirmation prompt. A dry run does not prompt.
 	 *
 	 * @param string[]                   $args       Positional arguments passed to the command.
 	 * @param array<string, string|bool> $assoc_args Associative arguments passed to the command.

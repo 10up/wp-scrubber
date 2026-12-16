@@ -142,13 +142,6 @@ class CommandTest extends TestCase {
 		);
 		WP_Mock::userFunction( 'wp_get_environment_type' )->andReturn( 'local' );
 		WP_Mock::userFunction( 'wp_cache_flush' );
-		$this->redefine_cli(
-			'confirm',
-			function () use ( &$calls ) {
-				$calls[] = 'confirm';
-			}
-		);
-
 		global $wpdb;
 
 		$wpdb              = Mockery::mock( 'WPDB' );
@@ -190,7 +183,7 @@ class CommandTest extends TestCase {
 
 		$command->comments( [], [ 'config' => 'wp-scrubber.json' ] );
 
-		$this->assertSame( [ 'load', 'confirm', 'comments', 'config' ], array_values( array_unique( $calls ) ) );
+		$this->assertSame( [ 'load', 'comments', 'config' ], array_values( array_unique( $calls ) ) );
 	}
 
 	/**
@@ -402,13 +395,6 @@ class CommandTest extends TestCase {
 		);
 		$wpdb->shouldNotReceive( 'query', 'update', 'delete', 'insert', 'replace' );
 
-		$this->redefine_cli(
-			'confirm',
-			function () {
-				$this->fail( 'verify must not prompt.' );
-			}
-		);
-
 		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
 			function ( $args, $defaults ) {
 				return array_merge( $defaults, $args );
@@ -610,7 +596,7 @@ class CommandTest extends TestCase {
 	}
 
 	/**
-	 * Mock the functions scrub() needs before it reaches the confirmation.
+	 * Mock the functions scrub() needs before it reaches the scrub.
 	 */
 	protected function mock_scrub_environment() {
 		WP_CLI::set_logger( Mockery::mock()->shouldIgnoreMissing() );
@@ -665,62 +651,13 @@ class CommandTest extends TestCase {
 	protected $writes = 0;
 
 	/**
-	 * Test that each subcommand confirms with the assoc args before any write.
-	 *
-	 * @dataProvider subcommand_provider
-	 *
-	 * @param string $method Subcommand method.
+	 * Test that a dry run does not warn about administrators, and writes nothing.
 	 */
-	public function test_subcommands_confirm_before_writes( $method ) {
-		$this->mock_scrub_environment();
-		$this->writes = 0;
-		$seen_writes  = null;
-
-		$confirm_calls = [];
-		$this->redefine_cli(
-			'confirm',
-			function ( $message, $assoc_args ) use ( &$seen_writes, &$confirm_calls ) {
-				$confirm_calls[] = $assoc_args;
-				$seen_writes     = $this->writes;
-			}
-		);
-
-		$command = new Command();
-		$command->$method( [], [ 'yes' => true ] );
-
-		$this->assertCount( 1, $confirm_calls );
-		$this->assertTrue( $confirm_calls[0]['yes'] );
-		$this->assertSame( 0, $seen_writes );
-		$this->assertGreaterThan( 0, $this->writes );
-	}
-
-	/**
-	 * Subcommand methods.
-	 *
-	 * @return array
-	 */
-	public function subcommand_provider() {
-		return [
-			'all'      => [ 'all' ],
-			'users'    => [ 'users' ],
-			'comments' => [ 'comments' ],
-		];
-	}
-
-	/**
-	 * Test that a dry run neither prompts nor warns about administrators, and writes nothing.
-	 */
-	public function test_dry_run_skips_confirmation_and_admin_warning() {
+	public function test_dry_run_skips_admin_warning() {
 		$this->mock_scrub_environment();
 		$this->writes = 0;
 
 		$calls = [];
-		$this->redefine_cli(
-			'confirm',
-			function () use ( &$calls ) {
-				$calls[] = 'confirm';
-			}
-		);
 		$this->redefine_cli(
 			'warning',
 			function () use ( &$calls ) {
@@ -737,45 +674,6 @@ class CommandTest extends TestCase {
 
 		$this->assertSame( [], $calls );
 		$this->assertSame( 0, $this->writes );
-	}
-
-	/**
-	 * Test that no write happens when the prompt is declined.
-	 */
-	public function test_declined_confirmation_stops_before_writes() {
-		$this->mock_scrub_environment();
-		$this->writes = 0;
-
-		$this->redefine_cli(
-			'confirm',
-			function () {
-				throw new RuntimeException( 'halt' );
-			}
-		);
-
-		$command = new Command();
-
-		try {
-			$command->all( [], [] );
-			$this->fail( 'Expected the confirmation to halt.' );
-		} catch ( RuntimeException $e ) {
-			$this->assertSame( 0, $this->writes );
-		}
-	}
-
-	/**
-	 * Test that the confirmation message names what is scrubbed.
-	 */
-	public function test_confirm_message_names_targets() {
-		$command = new Command();
-		$method  = new ReflectionMethod( $command, 'get_confirm_message' );
-		$method->setAccessible( true );
-
-		$message = $method->invoke( $command, [ 'users', 'comments' ], true );
-
-		$this->assertStringContainsString( 'permanently changes data', $message );
-		$this->assertStringContainsString( 'users and comments and the rules in the config file', $message );
-		$this->assertStringContainsString( 'cannot be undone', $message );
 	}
 
 	/**
