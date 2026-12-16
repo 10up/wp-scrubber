@@ -271,13 +271,13 @@ Define user data fields to scrub.
 	- `name`, `action`, `faker_type`, `value`: As described above.
 
 #### Custom Tables
-Define custom tables and columns to scrub.
+Define custom tables and columns to scrub. Write the table name with the base prefix of the site, for example `wp_custom_table_name`. On multisite it maps to the prefix of each site. A table that no site has stops the scrub and fails `wp scrub verify`.
 
 ```json
 {
   "custom_tables": [
     {
-      "name": "custom_table_name",
+      "name": "wp_custom_table_name",
       "primary_key": "id",
       "columns": [
         { "name": "column_name", "action": "faker", "faker_type": "name" }
@@ -297,12 +297,12 @@ Define custom tables and columns to scrub.
 On multisite, a table that does not exist on a site is skipped for that site.
 
 #### Truncate Tables
-List tables to be entirely truncated.
+List tables to be entirely truncated. Write each table name with the base prefix of the site, for example `wp_table_to_truncate`. On multisite it maps to the prefix of each site.
 
 ```json
 {
   "truncate_tables": [
-    "table_to_truncate"
+    "wp_table_to_truncate"
     // More tables to truncate...
   ]
 }

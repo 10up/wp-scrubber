@@ -340,8 +340,67 @@ class JSONValidation {
 			$this->errors[] = sprintf( 'Invalid %s configuration - Missing replace value.', $parent );
 		}
 
-		if ( 'faker' === $field->action && empty( $field->faker_type ) ) {
-			$this->errors[] = sprintf( 'Invalid %s configuration - Missing faker type.', $parent );
+		if ( 'faker' !== $field->action ) {
+			return;
 		}
+
+		if ( empty( $field->faker_type ) ) {
+			$this->errors[] = sprintf( 'Invalid %s configuration - Missing faker type.', $parent );
+			return;
+		}
+
+		if ( ! class_exists( '\Faker\Factory' ) ) {
+			$this->errors[] = sprintf( 'Invalid %s configuration - Faker is missing. Run composer install --no-dev.', $parent );
+			return;
+		}
+
+		if ( ! $this->is_valid_faker_type( $field->faker_type ) ) {
+			$this->errors[] = sprintf( 'Invalid %s configuration - Unsupported faker type.', $parent );
+		}
+	}
+
+	/**
+	 * Check that a faker type returns a scalar value when called without arguments.
+	 *
+	 * @param mixed $type The faker type.
+	 *
+	 * @return bool
+	 */
+	protected function is_valid_faker_type( mixed $type ): bool {
+		if ( ! is_string( $type ) ) {
+			return false;
+		}
+
+		if ( in_array( strtolower( $type ), [ 'file', 'image' ], true ) ) {
+			return false;
+		}
+
+		try {
+			$value = $this->get_faker()->$type();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+
+		return is_string( $value ) || is_int( $value ) || is_float( $value );
+	}
+
+	/**
+	 * Shared Faker generator.
+	 *
+	 * @var \Faker\Generator|null
+	 */
+	protected static ?\Faker\Generator $faker = null;
+
+	/**
+	 * Get the shared Faker generator.
+	 *
+	 * @return \Faker\Generator
+	 */
+	protected function get_faker(): \Faker\Generator {
+		if ( ! self::$faker instanceof \Faker\Generator ) {
+			self::$faker = \Faker\Factory::create();
+		}
+
+		return self::$faker;
 	}
 }
