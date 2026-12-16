@@ -677,6 +677,51 @@ class CommandTest extends TestCase {
 	}
 
 	/**
+	 * Test that the before scrub hook does not fire when production blocks the command.
+	 */
+	public function test_before_scrub_hook_does_not_fire_on_production() {
+		$this->mock_scrub_environment();
+		\Patchwork\redefine(
+			'wp_get_environment_type',
+			function () {
+				return 'production';
+			}
+		);
+		WP_Mock::expectAction(
+			'wp_scrubber_before_scrub',
+			[],
+			[
+				'allowed-domains'   => '',
+				'allowed-emails'    => '',
+				'ignore-size-limit' => '',
+				'config'            => null,
+				'ignore-config'     => null,
+				'ignore-db-errors'  => false,
+				'dry-run'           => false,
+				'format'            => 'table',
+			]
+		);
+
+		$this->redefine_cli(
+			'error',
+			function () {
+				throw new RuntimeException( 'blocked' );
+			}
+		);
+
+		try {
+			( new Command() )->all( [], [] );
+			$this->fail( 'Expected the production check to stop the command.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'blocked', $e->getMessage() );
+		}
+
+		$this->expectException( \Mockery\Exception\InvalidCountException::class );
+		\Mockery::close();
+		WP_Mock::assertActionsCalled();
+	}
+
+	/**
 	 * Test that the warning lists scrubbed admins and skips allowed ones.
 	 */
 	public function test_admin_warning_lists_only_scrubbed_admins() {

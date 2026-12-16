@@ -101,8 +101,6 @@ class Command extends WP_CLI_Command {
 			return;
 		}
 
-		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
-
 		/**
 		 * Filters whether the scrub commands can run on production.
 		 *
@@ -123,6 +121,8 @@ class Command extends WP_CLI_Command {
 		if ( $size_limit < Helpers\get_database_size() && empty( $assoc_args['ignore-size-limit'] ) ) {
 			WP_CLI::error( "This database is larger than {$size_limit}MB. Ignore this warning with `--ignore-size-limit`" );
 		}
+
+		do_action( 'wp_scrubber_before_scrub', $args, $assoc_args );
 
 		$config = $use_config ? $this->load_config( $assoc_args ) : null;
 
