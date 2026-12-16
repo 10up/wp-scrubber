@@ -774,7 +774,7 @@ function get_fake_data( string $type ): mixed {
 
 	try {
 		$data = $faker->$type();
-	} catch ( \Exception $e ) {
+	} catch ( \Throwable $e ) {
 		$data = new \WP_Error( 'invalid_faker_type', 'Invalid faker type.' );
 	}
 
