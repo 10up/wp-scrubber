@@ -981,7 +981,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'get_col' )
 			->once()
-			->with( 'SELECT id FROM custom_table_name' )
+			->with( 'SELECT `id` FROM custom_table_name' )
 			->andReturns( [ 123, 124 ] );
 
 		$wpdb->shouldReceive( 'update' )
@@ -1004,7 +1004,7 @@ final class JSONScrubberTest extends TestCase {
 
 		$wpdb->shouldReceive( 'get_col' )
 			->once()
-			->with( 'SELECT id FROM wp_1_custom_table_name' )
+			->with( 'SELECT `id` FROM wp_1_custom_table_name' )
 			->andReturns( [ 123, 124 ] );
 
 		$wpdb->shouldReceive( 'update' )
@@ -1172,18 +1172,18 @@ final class JSONScrubberTest extends TestCase {
 		$genre = "SELECT term_id FROM wp_term_taxonomy WHERE taxonomy = 'genre'";
 
 		$counts = [
-			'SELECT COUNT(*) FROM wp_users WHERE ID IN (SELECT ID FROM wp_users)' => '7',
+			'SELECT COUNT(*) FROM wp_users WHERE ( ID IN (SELECT ID FROM wp_users) ) AND ( user_email IS NULL OR user_email IS NOT NULL )' => '7',
 			"SELECT COUNT(*) FROM wp_usermeta WHERE meta_key = 'billing_phone' AND user_id IN (SELECT ID FROM wp_users)" => '5',
-			"SELECT COUNT(*) FROM wp_posts WHERE ID IN ({$book}) OR ( post_type = 'revision' AND post_parent IN ({$book}) )" => '14',
+			"SELECT COUNT(*) FROM wp_posts WHERE ( ID IN ({$book}) OR ( post_type = 'revision' AND post_parent IN ({$book}) ) ) AND ( post_title IS NULL OR post_title IS NOT NULL )" => '14',
 			"SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = 'isbn' AND post_id IN ({$book})" => '9',
-			"SELECT COUNT(*) FROM wp_term_taxonomy WHERE taxonomy = 'genre'" => '3',
+			"SELECT COUNT(*) FROM wp_term_taxonomy WHERE ( taxonomy = 'genre' ) AND ( description IS NULL OR description IS NOT NULL )" => '3',
 			"SELECT COUNT(*) FROM wp_termmeta WHERE meta_key = 'color' AND term_id IN ({$genre})" => '2',
-			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'api_key'" => '1',
+			"SELECT COUNT(*) FROM wp_options WHERE ( option_name = 'api_key' ) AND ( option_value IS NULL OR option_value IS NOT NULL )" => '1',
 			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'a_token'" => '1',
 			"SELECT COUNT(*) FROM wp_options WHERE option_name = 'b_token'" => '1',
 			"SELECT option_value FROM wp_options WHERE option_name = 'widget_settings'" => 'a:2:{s:6:"secret";s:3:"abc";s:4:"keep";s:3:"yes";}',
-			'SELECT COUNT(*) FROM wp_orders' => '12',
-			'SELECT COUNT(*) FROM wp_logs'   => '40',
+			'SELECT COUNT(*) FROM wp_orders WHERE ( ( id IS NULL OR id IS NOT NULL ) ) AND ( email IS NULL OR email IS NOT NULL )' => '12',
+			'SELECT COUNT(*) FROM wp_logs' => '40',
 		];
 
 		$wpdb                = Mockery::mock( 'WPDB' );
@@ -1381,7 +1381,7 @@ final class JSONScrubberTest extends TestCase {
 			"SELECT COUNT(*) FROM wp_postmeta WHERE ( meta_key = 'isbn' AND post_id IN ({$book}) ) AND meta_value <> '000'" => '3',
 			"SELECT COUNT(*) FROM wp_options WHERE ( option_name = 'api_key' ) AND option_value <> 'scrubbed'" => '0',
 			"SELECT option_value FROM wp_options WHERE option_name = 'widget_settings'" => 'a:2:{s:6:"secret";s:0:"";s:4:"keep";s:3:"yes";}',
-			"SELECT COUNT(*) FROM wp_orders WHERE email <> ''" => '0',
+			"SELECT COUNT(*) FROM wp_orders WHERE ( ( id IS NULL OR id IS NOT NULL ) ) AND email <> ''" => '0',
 			'SELECT COUNT(*) FROM wp_logs' => '5',
 		];
 
@@ -1631,6 +1631,176 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that a failed custom table update stops the run unless database errors are ignored.
+	 *
+	 * @dataProvider show_errors_provider
+	 *
+	 * @param bool $show_errors Whether database errors stop the run.
+	 * @param bool $stops       Whether the run is expected to stop.
+	 */
+	public function test_scrub_custom_tables_update_error( $show_errors, $stops ) {
+		global $wpdb;
+
+		$config = json_decode( '{"custom_tables":[{"name":"wp_acme","primary_key":"id","columns":[{"name":"emial","action":"remove"}]}]}' );
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
+		$wpdb->last_error  = '';
+
+		$wpdb->shouldReceive( 'get_col' )->once()->andReturn( [ 1, 2 ] );
+		$wpdb->shouldReceive( 'update' )
+			->times( $stops ? 1 : 2 )
+			->andReturnUsing(
+				function () use ( $wpdb ) {
+					$wpdb->last_error = 'Unknown column emial';
+
+					return false;
+				}
+			);
+
+		$progress = Mockery::mock( 'WP_CLI\Utils\ProgressBar' );
+		$progress->shouldReceive( 'tick' )->times( $stops ? 0 : 2 );
+		$progress->shouldReceive( 'finish' )->times( $stops ? 0 : 1 );
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->once()->andReturns( $progress );
+
+		$scrubber = new JSONScrubber( $config, $show_errors );
+		$stopped  = $this->stops_with_error( [ $scrubber, 'scrub_custom_tables' ], $stops ? '/Database error on wp_acme: Unknown column emial/' : '' );
+
+		$this->assertSame( $stops, $stopped );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a failed custom table read stops the run.
+	 */
+	public function test_scrub_custom_tables_read_error() {
+		global $wpdb;
+
+		$config = json_decode( '{"custom_tables":[{"name":"wp_missing","primary_key":"id","columns":[{"name":"email","action":"remove"}]}]}' );
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
+		$wpdb->last_error  = 'Table wp_missing does not exist';
+
+		$wpdb->shouldReceive( 'get_col' )->once()->andReturn( [] );
+		$wpdb->shouldNotReceive( 'update' );
+
+		$scrubber = new JSONScrubber( $config, true );
+		$stopped  = $this->stops_with_error( [ $scrubber, 'scrub_custom_tables' ], '/Database error on wp_missing: Table wp_missing does not exist/' );
+
+		$this->assertTrue( $stopped );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a failed truncate stops the run unless database errors are ignored.
+	 *
+	 * @dataProvider show_errors_provider
+	 *
+	 * @param bool $show_errors Whether database errors stop the run.
+	 * @param bool $stops       Whether the run is expected to stop.
+	 */
+	public function test_truncate_tables_error( $show_errors, $stops ) {
+		global $wpdb;
+
+		$config = json_decode( '{"truncate_tables":["wp_missing","wp_logs"]}' );
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
+		$wpdb->last_error  = 'Table wp_missing does not exist';
+
+		$wpdb->shouldReceive( 'query' )->with( 'TRUNCATE TABLE wp_missing' )->once()->andReturn( false );
+		$wpdb->shouldReceive( 'query' )->with( 'TRUNCATE TABLE wp_logs' )->times( $stops ? 0 : 1 )->andReturn( true );
+
+		$progress = Mockery::mock( 'WP_CLI\Utils\ProgressBar' );
+		$progress->shouldReceive( 'tick' )->times( $stops ? 0 : 2 );
+		$progress->shouldReceive( 'finish' )->times( $stops ? 0 : 1 );
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->once()->andReturns( $progress );
+
+		$scrubber = new JSONScrubber( $config, $show_errors );
+		$stopped  = $this->stops_with_error( [ $scrubber, 'truncate_tables' ], $stops ? '/Database error on wp_missing: Table wp_missing does not exist/' : '' );
+
+		$this->assertSame( $stops, $stopped );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a failed option update stops the run unless database errors are ignored.
+	 *
+	 * @dataProvider show_errors_provider
+	 *
+	 * @param bool $show_errors Whether database errors stop the run.
+	 * @param bool $stops       Whether the run is expected to stop.
+	 */
+	public function test_scrub_options_update_error( $show_errors, $stops ) {
+		global $wpdb;
+
+		$config = json_decode( '{"options":[{"name":"api_key","action":"replace","value":"x"}]}' );
+
+		$wpdb             = Mockery::mock( 'WPDB' );
+		$wpdb->options    = 'wp_options';
+		$wpdb->last_error = 'Deadlock found';
+
+		$wpdb->shouldReceive( 'update' )->once()->andReturn( false );
+
+		$progress = Mockery::mock( 'WP_CLI\Utils\ProgressBar' );
+		$progress->shouldReceive( 'tick' )->times( $stops ? 0 : 1 );
+		$progress->shouldReceive( 'finish' )->times( $stops ? 0 : 1 );
+		WP_Mock::userFunction( 'WP_CLI\Utils\make_progress_bar' )->once()->andReturns( $progress );
+
+		$scrubber = new JSONScrubber( $config, $show_errors );
+		$stopped  = $this->stops_with_error( [ $scrubber, 'scrub_options' ], $stops ? '/Database error on wp_options: Deadlock found/' : '' );
+
+		$this->assertSame( $stops, $stopped );
+		$this->assertConditionsMet();
+	}
+
+	/**
+	 * Test that a dry run reports a missing column as an error and counts a valid column as before.
+	 */
+	public function test_dry_run_missing_column_reports_error() {
+		global $wpdb;
+
+		$config = json_decode( '{"custom_tables":[{"name":"wp_acme","primary_key":"id","columns":[{"name":"email","action":"remove"},{"name":"emial","action":"remove"}]}]}' );
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->andReturnUsing(
+				function ( $query, ...$args ) {
+					return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_var' )
+			->andReturnUsing(
+				function ( $query ) use ( $wpdb ) {
+					$wpdb->last_error = str_contains( $query, 'emial' ) ? 'Unknown column emial' : '';
+
+					return $wpdb->last_error ? null : '6';
+				}
+			);
+
+		$wpdb->shouldNotReceive( 'update', 'delete', 'query', 'insert' );
+
+		$scrubber = new JSONScrubber( $config, true, true );
+		$scrubber->scrub_custom_tables();
+
+		$this->assertSame(
+			[
+				[ 'wp_acme', 'email', 'remove', 6 ],
+				[ 'wp_acme', 'emial', 'remove', 'error' ],
+			],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
 	 * Test that the base prefix of the network maps to the prefix of the current site.
 	 */
 	public function test_base_prefix_maps_to_site_prefix() {
@@ -1655,6 +1825,47 @@ final class JSONScrubberTest extends TestCase {
 	}
 
 	/**
+	 * Test that a dry run and verify report a missing primary key as an error.
+	 *
+	 * @dataProvider plan_modes_provider
+	 *
+	 * @param bool $verify Whether the plan is a verify run.
+	 */
+	public function test_plan_missing_primary_key_reports_error( $verify ) {
+		global $wpdb;
+
+		$config = json_decode( '{"custom_tables":[{"name":"wp_acme","primary_key":"idd","columns":[{"name":"email","action":"remove"}]}]}' );
+
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
+
+		$wpdb->shouldReceive( 'prepare' )
+			->andReturnUsing(
+				function ( $query, ...$args ) {
+					return vsprintf( str_replace( [ '%s', '%i' ], [ "'%s'", '%s' ], $query ), $args );
+				}
+			);
+
+		$wpdb->shouldReceive( 'get_var' )
+			->andReturnUsing(
+				function ( $query ) use ( $wpdb ) {
+					$wpdb->last_error = str_contains( $query, 'idd' ) ? "Unknown column 'idd'" : '';
+
+					return $wpdb->last_error ? null : '6';
+				}
+			);
+
+		$scrubber = new JSONScrubber( $config, true, ! $verify, $verify );
+		$scrubber->scrub_custom_tables();
+
+		$this->assertSame(
+			[ [ 'wp_acme', 'email', 'remove', 'error' ] ],
+			array_map( 'array_values', $scrubber->get_plan() )
+		);
+	}
+
+	/**
 	 * Test that a literal wp_ prefix still maps to the site prefix when the base prefix is different.
 	 */
 	public function test_literal_wp_prefix_maps_to_site_prefix() {
@@ -1672,6 +1883,47 @@ final class JSONScrubberTest extends TestCase {
 			],
 			array_map( 'array_values', $scrubber->get_plan() )
 		);
+	}
+
+	/**
+	 * Data provider for dry run and verify.
+	 *
+	 * @return array
+	 */
+	public function plan_modes_provider() {
+		return [
+			'dry run' => [ false ],
+			'verify'  => [ true ],
+		];
+	}
+
+	/**
+	 * Run a callback and return whether WP-CLI stopped it with an error that matches the pattern.
+	 *
+	 * @param callable $callback Callback to run.
+	 * @param string   $pattern  Pattern the error message must match, or an empty string when no error is expected.
+	 * @return bool
+	 */
+	private function stops_with_error( $callback, $pattern ) {
+		$logger = Mockery::mock();
+		$logger->shouldReceive( 'error' )->with( Mockery::pattern( $pattern ) )->times( '' === $pattern ? 0 : 1 );
+
+		$capture_exit = new ReflectionProperty( WP_CLI::class, 'capture_exit' );
+		$capture_exit->setAccessible( true );
+		$capture_exit->setValue( null, true );
+
+		WP_CLI::set_logger( $logger );
+
+		try {
+			$callback();
+			$stopped = false;
+		} catch ( WP_CLI\ExitException $e ) {
+			$stopped = true;
+		} finally {
+			$capture_exit->setValue( null, false );
+		}
+
+		return $stopped;
 	}
 
 	/**
