@@ -97,6 +97,8 @@ What counts as left:
 
 Options that WordPress or a plugin creates again when a page loads, such as `widget_%` or `_transient_%`, can show as left after a `remove` rule.
 
+Verify skips the default checks for options that a config `options` rule names. It does not match `%` patterns in those names.
+
 ## CLI Arguments
 
  * `--allowed-domains` - Comma separated list of email domains. Any WordPress user with this email domain will be ignored by the scrubbing scripts. `10up.com`, `get10up.com`, and `fueled.com` are ignored by default.

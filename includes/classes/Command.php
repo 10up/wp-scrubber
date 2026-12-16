@@ -86,7 +86,7 @@ class Command extends WP_CLI_Command {
 
 		if ( $verify || ! empty( $assoc_args['dry-run'] ) ) {
 			$config = $use_config ? $this->load_config( $assoc_args ) : null;
-			$plan   = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails, $verify, $config->user_data ?? null );
+			$plan   = Helpers\get_default_plan( $modes, $allowed_domains, $allowed_emails, $verify, $config->user_data ?? null, array_column( $config->options ?? [], 'name' ) );
 
 			if ( null !== $config ) {
 				$plan = array_merge( $plan, $this->from_config( $config, $assoc_args, $verify ) );

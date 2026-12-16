@@ -486,9 +486,10 @@ function get_plan_rows( string $table, string $column, array $names, string $act
  * @param bool        $verify          Count only the rows that still hold unscrubbed data.
  * @param object|null $user_data       The config user_data rules. On verify, the columns and meta keys they write are not checked here.
  * @phpstan-param object{fields?: list<object{name: string}>, meta_fields?: list<object{name: string}>}|null $user_data
+ * @param string[]    $skip_options    The option names the config options rules write. On verify, they are not checked here.
  * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_default_plan( array $modes, array $allowed_domains = [], array $allowed_emails = [], bool $verify = false, ?object $user_data = null ): array {
+function get_default_plan( array $modes, array $allowed_domains = [], array $allowed_emails = [], bool $verify = false, ?object $user_data = null, array $skip_options = [] ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
@@ -520,7 +521,7 @@ function get_default_plan( array $modes, array $allowed_domains = [], array $all
 			get_plan_rows( $wpdb->usermeta, 'meta_key', array_diff( USER_META_CLEAR, $skip_meta ), 'clear', $verify ? "meta_value <> ''" : '' ),
 			get_plan_rows( $wpdb->usermeta, 'meta_key', USER_META_DELETE, 'delete' ),
 			$verify ? get_user_meta_replace_check( $skip_meta ) : get_plan_rows( $wpdb->usermeta, 'meta_key', array_keys( USER_META_REPLACE ), 'replace' ),
-			get_sensitive_data_plan( $verify )
+			get_sensitive_data_plan( $verify, $verify ? $skip_options : [] )
 		);
 	}
 
@@ -571,19 +572,20 @@ function get_user_meta_replace_check( array $skip = [] ): array {
 /**
  * Get the rows a table holds for the admin emails the default scrub replaces.
  *
- * @param string $table  Table name.
- * @param string $column Column that holds the option name or meta key.
- * @param string $value  Column that holds the value.
- * @param bool   $verify Count only the rows that do not hold the replacement yet.
+ * @param string   $table  Table name.
+ * @param string   $column Column that holds the option name or meta key.
+ * @param string   $value  Column that holds the value.
+ * @param bool     $verify Count only the rows that do not hold the replacement yet.
+ * @param string[] $skip Names to leave out.
  * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_admin_emails_plan( string $table, string $column, string $value, bool $verify ): array {
+function get_admin_emails_plan( string $table, string $column, string $value, bool $verify, array $skip = [] ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	$plan = [];
 
-	foreach ( ADMIN_EMAILS_REPLACE as $name => $replacement ) {
+	foreach ( array_diff_key( ADMIN_EMAILS_REPLACE, array_flip( $skip ) ) as $name => $replacement ) {
 		$plan = array_merge( $plan, get_plan_rows( $table, $column, [ $name ], 'replace', $verify ? (string) $wpdb->prepare( '%i <> %s', $value, $replacement ) : '' ) );
 	}
 
@@ -593,15 +595,16 @@ function get_admin_emails_plan( string $table, string $column, string $value, bo
 /**
  * Get what scrub_sensitive_data() would change, without changing anything.
  *
- * @param bool $verify Count only the rows that still hold unscrubbed data.
+ * @param bool     $verify Count only the rows that still hold unscrubbed data.
+ * @param string[] $skip   Option names to leave out of the site options. The network meta is always checked.
  * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_sensitive_data_plan( bool $verify = false ): array {
+function get_sensitive_data_plan( bool $verify = false, array $skip = [] ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	if ( ! is_multisite() ) {
-		return get_site_options_plan( $verify );
+		return get_site_options_plan( $verify, $skip );
 	}
 
 	$plan = array_merge(
@@ -615,7 +618,7 @@ function get_sensitive_data_plan( bool $verify = false ): array {
 
 	foreach ( array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) as $blog_id ) {
 		switch_to_blog( (int) $blog_id );
-		$plan = array_merge( $plan, get_site_options_plan( $verify ) );
+		$plan = array_merge( $plan, get_site_options_plan( $verify, $skip ) );
 		restore_current_blog();
 	}
 
@@ -625,16 +628,17 @@ function get_sensitive_data_plan( bool $verify = false ): array {
 /**
  * Get what scrub_site_options() would change on the current site, without changing anything.
  *
- * @param bool $verify Count only the rows that still hold unscrubbed data.
+ * @param bool     $verify Count only the rows that still hold unscrubbed data.
+ * @param string[] $skip   Option names to leave out.
  * @return list<array{table: string, name: string, action: string, rows: int|'error'|'not checked'}> Report rows.
  */
-function get_site_options_plan( bool $verify = false ): array {
+function get_site_options_plan( bool $verify = false, array $skip = [] ): array {
 	/** @var \wpdb $wpdb */
 	global $wpdb;
 
 	return array_merge(
-		get_admin_emails_plan( $wpdb->options, 'option_name', 'option_value', $verify ),
-		get_plan_rows( $wpdb->options, 'option_name', SITE_OPTIONS_DELETE, 'delete' )
+		get_admin_emails_plan( $wpdb->options, 'option_name', 'option_value', $verify, $skip ),
+		get_plan_rows( $wpdb->options, 'option_name', array_diff( SITE_OPTIONS_DELETE, $skip ), 'delete' )
 	);
 }
 
