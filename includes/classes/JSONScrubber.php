@@ -668,20 +668,44 @@ class JSONScrubber {
 	}
 
 	/**
+	 * Get the custom and truncate tables, as written in the config, that do not exist on the current site.
+	 *
+	 * @return list<string>
+	 */
+	public function get_missing_tables(): array {
+		$names = array_merge(
+			array_column( $this->config->custom_tables ?? [], 'name' ),
+			$this->config->truncate_tables ?? []
+		);
+
+		return array_values( array_filter( $names, fn( string $name ): bool => ! $this->table_exists( $this->get_table_name( $name ) ) ) );
+	}
+
+	/**
 	 * Whether a table does not exist on the current site of a multisite network.
 	 *
 	 * @param string $table Table name with the site prefix.
 	 * @return bool
 	 */
 	protected function is_missing_on_site( string $table ): bool {
-		/** @var \wpdb $wpdb */
-		global $wpdb;
-
-		return is_multisite() && ! $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+		return is_multisite() && ! $this->table_exists( $table );
 	}
 
 	/**
-	 * Replace the default table prefix with the current site prefix.
+	 * Whether a table exists on the current site.
+	 *
+	 * @param string $table Table name with the site prefix.
+	 * @return bool
+	 */
+	protected function table_exists( string $table ): bool {
+		/** @var \wpdb $wpdb */
+		global $wpdb;
+
+		return (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+
+	/**
+	 * Replace the base table prefix, or the default wp_ prefix, with the current site prefix.
 	 *
 	 * @param string $name Table name.
 	 * @return string
@@ -690,8 +714,10 @@ class JSONScrubber {
 		/** @var \wpdb $wpdb */
 		global $wpdb;
 
-		if ( str_starts_with( $name, 'wp_' ) ) {
-			$name = (string) preg_replace( '/^wp_/', $wpdb->prefix, $name );
+		foreach ( [ $wpdb->base_prefix, 'wp_' ] as $prefix ) {
+			if ( '' !== $prefix && str_starts_with( $name, $prefix ) ) {
+				return $wpdb->prefix . substr( $name, strlen( $prefix ) );
+			}
 		}
 
 		return $name;

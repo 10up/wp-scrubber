@@ -359,6 +359,143 @@ class CommandTest extends TestCase {
 	}
 
 	/**
+	 * Test that a dry run reports a table missing on every site as an error row.
+	 */
+	public function test_from_config_dry_run_reports_table_missing_on_every_site() {
+		global $wpdb;
+
+		$wpdb        = Mockery::mock( 'WPDB' );
+		$wpdb->blogs = 'wp_blogs';
+		$wpdb->shouldReceive( 'get_col' )->once()->andReturn( [ '1', '2' ] );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'switch_to_blog' );
+		WP_Mock::userFunction( 'restore_current_blog' );
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'scrub_config', 'get_missing_tables' ] )
+			->getMock();
+		$command->method( 'get_missing_tables' )->willReturn( [ 'wp_leads' ] );
+		$command->method( 'scrub_config' )->willReturn( [] );
+
+		$method = new ReflectionMethod( $command, 'from_config' );
+		$method->setAccessible( true );
+
+		$this->assertSame(
+			[
+				[
+					'table'  => 'wp_leads',
+					'name'   => '*',
+					'action' => 'missing',
+					'rows'   => 'error',
+				],
+			],
+			$method->invoke( $command, (object) [], [ 'dry-run' => true ] )
+		);
+	}
+
+	/**
+	 * Test that a scrub stops before any write when a table is missing on every site.
+	 */
+	public function test_from_config_stops_before_writing_when_table_missing_on_every_site() {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+
+		$this->redefine_cli(
+			'error',
+			function ( $message ) {
+				throw new RuntimeException( $message ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+			}
+		);
+
+		$command = $this->getMockBuilder( Command::class )
+			->onlyMethods( [ 'scrub_config', 'get_missing_tables' ] )
+			->getMock();
+		$command->method( 'get_missing_tables' )->willReturn( [ 'wp_leads' ] );
+		$command->expects( $this->never() )->method( 'scrub_config' );
+
+		$method = new ReflectionMethod( $command, 'from_config' );
+		$method->setAccessible( true );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'wp_leads' );
+
+		$method->invoke( $command, (object) [], [] );
+	}
+
+	/**
+	 * Mock a network where each site has the given tables.
+	 *
+	 * @param array $tables Tables that exist, keyed by site ID.
+	 * @return void
+	 */
+	private function mock_network_tables( array $tables ) {
+		global $wpdb;
+
+		$site              = 1;
+		$wpdb              = Mockery::mock( 'WPDB' );
+		$wpdb->prefix      = 'wp_';
+		$wpdb->base_prefix = 'wp_';
+		$wpdb->shouldReceive( 'esc_like' )->andReturnUsing(
+			function ( $text ) {
+				return $text;
+			}
+		);
+		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
+			function ( $query, $table ) {
+				return $table;
+			}
+		);
+		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
+			function ( $table ) use ( &$site, $tables ) {
+				return in_array( $table, $tables[ $site ], true ) ? $table : null;
+			}
+		);
+
+		WP_Mock::userFunction( 'switch_to_blog' )->andReturnUsing(
+			function ( $blog_id ) use ( &$site, $wpdb ) {
+				$site         = $blog_id;
+				$wpdb->prefix = 1 === $blog_id ? 'wp_' : "wp_{$blog_id}_";
+			}
+		);
+		WP_Mock::userFunction( 'restore_current_blog' );
+	}
+
+	/**
+	 * Test that a table missing on one site only is not reported.
+	 */
+	public function test_get_missing_tables_ignores_table_missing_on_one_site() {
+		$this->mock_network_tables(
+			[
+				1 => [ 'wp_leads' ],
+				2 => [],
+			]
+		);
+
+		$command = new Command();
+		$method  = $this->getInaccessibleMethod( $command, 'get_missing_tables' );
+
+		$this->assertSame( [], $method->invoke( $command, (object) [ 'truncate_tables' => [ 'wp_leads' ] ], [ '1', '2' ] ) );
+	}
+
+	/**
+	 * Test that a table missing on every site is reported.
+	 */
+	public function test_get_missing_tables_reports_table_missing_on_every_site() {
+		$this->mock_network_tables(
+			[
+				1 => [ 'wp_logs' ],
+				2 => [ 'wp_2_logs' ],
+			]
+		);
+
+		$command = new Command();
+		$method  = $this->getInaccessibleMethod( $command, 'get_missing_tables' );
+		$config  = (object) [ 'truncate_tables' => [ 'wp_leads', 'wp_logs' ] ];
+
+		$this->assertSame( [ 'wp_leads' ], $method->invoke( $command, $config, [ '1', '2' ] ) );
+	}
+
+	/**
 	 * Mock $wpdb for verify: no users or user meta, and the given count for every COUNT query.
 	 *
 	 * @param string $comments Rows left in the comments table.

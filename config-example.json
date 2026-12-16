@@ -102,7 +102,7 @@
     ],
     "custom_tables": [
         {
-            "name": "custom_table_name",
+            "name": "wp_custom_table_name",
             "primary_key": "id",
             "columns": [
                 {

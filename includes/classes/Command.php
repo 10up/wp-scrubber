@@ -457,9 +457,15 @@ class Command extends WP_CLI_Command {
 		$dry_run     = $verify || ! empty( $assoc_args['dry-run'] );
 		$plan        = [];
 
+		$blog_ids = is_multisite() ? array_filter( $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" ), 'is_numeric' ) : [];
+		$missing  = $this->get_missing_tables( $config, $blog_ids );
+
+		if ( ! $dry_run && ! empty( $missing ) ) {
+			WP_CLI::error( 'Could not find these tables on any site: ' . implode( ', ', $missing ) . '. Nothing was scrubbed.' );
+		}
+
 		if ( is_multisite() ) {
-			$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
-			foreach ( array_filter( $blog_ids, 'is_numeric' ) as $blog_id ) {
+			foreach ( $blog_ids as $blog_id ) {
 				switch_to_blog( (int) $blog_id );
 
 				if ( ! $dry_run ) {
@@ -478,11 +484,46 @@ class Command extends WP_CLI_Command {
 			$plan = $this->scrub_config( $config, $show_errors, $dry_run, $verify );
 		}
 
+		foreach ( empty( $blog_ids ) ? [] : $missing as $name ) {
+			$plan[] = Helpers\get_plan_row( $name, '*', 'missing', false );
+		}
+
 		if ( ! $dry_run ) {
 			WP_CLI::success( 'Scrubbing complete!' );
 		}
 
 		return $plan;
+	}
+
+	/**
+	 * Get the custom and truncate tables from the config that exist on no site.
+	 *
+	 * @param object $config   Config object.
+	 * @phpstan-param Config $config
+	 * @param array  $blog_ids Site IDs of the network, or an empty array on a single site.
+	 * @phpstan-param array<float|int|string> $blog_ids
+	 * @return list<string> Table names as written in the config.
+	 */
+	protected function get_missing_tables( object $config, array $blog_ids ): array {
+		if ( empty( $config->custom_tables ) && empty( $config->truncate_tables ) ) {
+			return [];
+		}
+
+		$sites = [];
+
+		foreach ( empty( $blog_ids ) ? [ null ] : $blog_ids as $blog_id ) {
+			if ( null !== $blog_id ) {
+				switch_to_blog( (int) $blog_id );
+			}
+
+			$sites[] = ( new JSONScrubber( $config, false ) )->get_missing_tables();
+
+			if ( null !== $blog_id ) {
+				restore_current_blog();
+			}
+		}
+
+		return array_values( array_intersect( ...$sites ) );
 	}
 
 	/**
