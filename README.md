@@ -17,7 +17,7 @@
 
 ## Usage
 
-The plugin provides a WP-CLI command called `wp scrub all` that will scrub all user and comment data from the WordPress database. This command can only be run on non-production environments, unless overridden with `wp_scrubber_allow_on_production`. You can also run `wp scrub users` or `wp scrub comments` to only scrub users or comments.
+The plugin provides a WP-CLI command called `wp scrub all` that will scrub all user and comment data from the WordPress database. This command can only be run on non-production environments, unless overridden with `wp_scrubber_allow_on_production`. You can also run `wp scrub users` or `wp scrub comments` to scrub only the default user or comment data. When a JSON config is used, through `--config` or `wp-content/wp-scrubber.json`, both commands also apply every rule in the config. Pass `--ignore-config` to skip the config.
 
 To use the command, open up your terminal and navigate to your WordPress installation. Then run the following commands:
 
@@ -107,11 +107,13 @@ Verify skips the default checks for options that a config `options` rule names. 
  * `--allowed-emails` - Comma separated list of email addresses. Any WordPress user with this email will be ignored by the scrubbing scripts.
    * ex: `wp scrub all --allowed-emails=user1@example.com,user2@example.com`
  * `--ignore-size-limit` - Ignore the database size limit.
-   * ex: `wp scrub all --ignore-size-limit
+   * ex: `wp scrub all --ignore-size-limit`
  * `--config=<file>` - Path to the JSON config file. A relative path is relative to `wp-content/`. An absolute path is used as is.
    * ex: `wp scrub all --config=/path/to/rules.json`
  * `--ignore-config` - Do not use the `wp-scrubber.json` file in `wp-content/`.
    * ex: `wp scrub all --ignore-config`
+ * `--ignore-db-errors` - Ignore scrubbing errors during runtime.
+   * ex: `wp scrub all --ignore-db-errors`
  * `--dry-run` - List the tables, columns, meta keys and options a scrub would change, with row counts. Nothing is written and no values are shown. Works with the default scrub and with the JSON config. A count that fails, for example because a table does not exist, shows as `error`.
    * ex: `wp scrub all --dry-run`
  * `--format` - Output format of the dry run report, `table` or `json`. Ignored without `--dry-run`.
@@ -252,16 +254,16 @@ Define user data fields to scrub.
 
 ```json
 {
-  "user_data": [
+  "user_data": {
     "fields": [
       { "name": "user_email", "action": "faker", "faker_type": "email" }
-      // More user_data...
+      // More fields...
     ],
     "meta_fields": [
       { "name": "meta_key_name", "action": "replace", "value": "new value" }
       // More meta_fields...
     ]
-  ]
+  }
 }
 ```
 
