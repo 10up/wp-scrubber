@@ -8,20 +8,18 @@
  * Plugin Name:       WP Scrubber
  * Plugin URI:        https://github.com/10up/wp-scrubber
  * Description:       A tool for scrubbing sensitive data from production databases. Available through CLI. Includes actions and filters for extensibility.
- * Version:           1.0.3
- * Requires PHP:      8.0+
+ * Version:           1.1.0
+ * Requires at least: 6.2
+ * Requires PHP:      8.2+
  * Author:            10up
  * Author URI:        https://10up.com
  * License:           GPL v2 or later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Update URI:        https://github.com/10up/wp-scrubber
  * Text Domain:       wp-scrubber
- * Domain Path:       /languages
  */
 
 // Useful global constants.
-define( 'TENUP_WP_SCRUBBER_VERSION', '1.0.3' );
-define( 'TENUP_WP_SCRUBBER_URL', plugin_dir_url( __FILE__ ) );
 define( 'TENUP_WP_SCRUBBER_PATH', plugin_dir_path( __FILE__ ) );
 define( 'TENUP_WP_SCRUBBER_INC', TENUP_WP_SCRUBBER_PATH . 'includes/' );
 
@@ -30,7 +28,8 @@ if ( file_exists( TENUP_WP_SCRUBBER_PATH . 'vendor/autoload.php' ) ) {
 	require_once TENUP_WP_SCRUBBER_PATH . 'vendor/autoload.php';
 } else {
 	spl_autoload_register(
-		function( $class ) {
+		// phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames
+		function ( $class ) {
 			// project-specific namespace prefix.
 			$prefix = 'TenUpWPScrubber\\';
 

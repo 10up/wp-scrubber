@@ -1,0 +1,120 @@
+{
+    "post_types": [
+        {
+            "name": "post",
+            "fields": [
+                {
+                    "name": "post_title",
+                    "action": "faker",
+                    "faker_type": "sentence"
+                }
+            ],
+            "meta_fields": [
+                {
+                    "name": "sensitive_meta_to_remove",
+                    "action": "remove"
+                },
+                {
+                    "name": "sensitive_meta_to_replace",
+                    "action": "replace",
+                    "value": "1"
+                },
+                {
+                    "name": "sensitive_meta_to_fake",
+                    "action": "faker",
+                    "faker_type": "randomDigit"
+                }
+            ]
+        },
+        {
+            "name": "form_entry",
+            "action": "delete"
+        }
+    ],
+    "taxonomies": [
+        {
+            "name": "example_tax_name",
+            "fields": [
+                {
+                    "name": "name",
+                    "action": "faker",
+                    "faker_type": "word"
+                },
+                {
+                    "name": "description",
+                    "action": "faker",
+                    "faker_type": "sentence"
+                }
+            ],
+            "meta_fields": [
+                {
+                    "name": "sensitive_meta_to_remove",
+                    "action": "remove"
+                }
+            ]
+        }
+    ],
+    "user_data": {
+        "fields": [
+            {
+                "name": "display_name",
+                "action": "faker",
+                "faker_type": "name"
+            },
+            {
+                "name": "user_email",
+                "action": "faker",
+                "faker_type": "email"
+            },
+            {
+                "name": "user_url",
+                "action": "replace",
+                "value": "https://10up.com"
+            }
+        ],
+        "meta_fields": [
+            {
+                "name": "sensitive_meta_to_remove",
+                "action": "remove"
+            },
+            {
+                "name": "sensitive_meta_to_replace",
+                "action": "replace",
+                "value": "some value"
+            }
+        ]
+    },
+    "options": [
+        {
+            "name": "sensitive_option_to_remove",
+            "action": "remove"
+        },
+        {
+            "name": "sensitive_option_to_replace",
+            "action": "replace",
+            "value": "some value"
+        },
+        {
+            "name": "sensitive_option_to_fake",
+            "action": "faker",
+            "faker_type": "sentence"
+        }
+    ],
+    "custom_tables": [
+        {
+            "name": "wp_custom_table_name",
+            "primary_key": "id",
+            "columns": [
+                {
+                    "name": "url",
+                    "action": "faker",
+                    "faker_type": "url"
+                }
+            ]
+        }
+    ],
+    "truncate_tables": [
+        "wp_custom_table_name",
+        "wp_custom_table_name_two"
+    ]
+}

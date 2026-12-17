@@ -1,0 +1,9 @@
+<?php
+
+namespace WP_CLI;
+
+/**
+ * @method void tick( int $increment = 1, ?string $msg = null )
+ * @method void finish( bool $hide = false )
+ */
+class NoOp {}

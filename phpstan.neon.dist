@@ -1,0 +1,14 @@
+includes:
+	- vendor/szepeviktor/phpstan-wordpress/extension.neon
+parameters:
+	level: max
+	paths:
+		- includes/
+		- plugin.php
+	scanFiles:
+		- vendor/wp-cli/wp-cli/php/utils.php
+	stubFiles:
+		- stubs/wp-cli.stub
+	earlyTerminatingMethodCalls:
+		WP_CLI:
+			- error
